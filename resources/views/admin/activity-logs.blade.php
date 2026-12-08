@@ -1,0 +1,7 @@
+@extends('admin.layout')
+@section('title', 'Activity Logs')
+@section('content')
+<div class="page-heading"><div><h2>Activity Logs</h2><p>Protected audit history of important system actions.</p></div></div>
+<form class="toolbar" method="GET"><input class="search-input" name="action" value="{{ request('action') }}" placeholder="Filter action"><select class="status-select" name="role" onchange="this.form.submit()"><option value="">All roles</option><option value="super_admin" @selected(request('role')==='super_admin')>Super Admin</option><option value="admin" @selected(request('role')==='admin')>Admin</option><option value="staff" @selected(request('role')==='staff')>Staff</option><option value="department_user" @selected(request('role')==='department_user')>Department User</option></select><input type="date" name="from" value="{{ request('from') }}" class="status-select"><input type="date" name="to" value="{{ request('to') }}" class="status-select"></form>
+<section class="panel"><table class="data-table"><thead><tr><th>Date &amp; Time</th><th>User</th><th>Role</th><th>Action</th><th>Description</th></tr></thead><tbody>@forelse($logs as $log)<tr><td>{{ $log->created_at->format('Y-m-d g:i A') }}</td><td>{{ $log->user_name }}</td><td>{{ $log->role }}</td><td><span class="badge">{{ $log->action }}</span></td><td>{{ $log->description }}</td></tr>@empty<tr><td colspan="5">No activity recorded.</td></tr>@endforelse</tbody></table></section>{{ $logs->links() }}
+@endsection
