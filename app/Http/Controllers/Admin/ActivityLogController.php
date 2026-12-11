@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
+use App\Models\Equipment;
 use App\Models\EquipmentRequest;
 use App\Models\EventRequest;
 use Illuminate\Database\Eloquent\Builder;
@@ -29,6 +30,30 @@ class ActivityLogController extends Controller
             ->withQueryString();
 
         return view('admin.activity-logs', compact('logs'));
+    }
+
+    public function modalIndex(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $logs = ActivityLog::query()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(10, ['*'], 'page', (int) ($validated['page'] ?? 1));
+
+        return response()->json([
+            'logs' => $logs->getCollection()->map(fn (ActivityLog $log): array => [
+                'created_at' => $log->created_at->format('Y-m-d g:i A'),
+                'user_name' => $log->user_name,
+                'role' => $log->role,
+                'action' => $log->action,
+                'description' => $log->description,
+            ])->values(),
+            'current_page' => $logs->currentPage(),
+            'last_page' => $logs->lastPage(),
+            'total' => $logs->total(),
+        ]);
     }
 
     public function accountActivity(Request $request, string $target): JsonResponse
@@ -276,10 +301,27 @@ class ActivityLogController extends Controller
             ->leftJoin('users as requester', 'requester.id', '=', 'request.user_id')
             ->where('logs.role', 'staff')
             ->where('logs.related_type', EquipmentRequest::class)
-            ->whereIn('logs.action', ['Equipment Borrowed', 'Equipment Request Rejected', 'Equipment Returned'])
-            ->selectRaw("logs.id as activity_id, COALESCE(NULLIF(account_user.employee_id, ''), NULLIF(account_user.account_id, ''), '—') as account_id, logs.user_name as user_name, requester.department as department, 'MISO Staff' as role, 'Equipment' as type, CASE logs.action WHEN 'Equipment Borrowed' THEN 'Approved' WHEN 'Equipment Request Rejected' THEN 'Rejected' ELSE 'Returned' END as status, COALESCE(equipment.name, logs.description, '—') as record_name, logs.created_at as record_at");
+            ->whereIn('logs.action', [
+                'Equipment Request Approved',
+                'Equipment Borrowed',
+                'Equipment Request Rejected',
+                'Equipment Returned',
+                'Equipment Return Extended',
+                'Equipment Return Violation',
+                'Equipment Pickup Missed',
+                'Equipment Schedule Adjusted',
+            ])
+            ->selectRaw("logs.id as activity_id, COALESCE(NULLIF(account_user.employee_id, ''), NULLIF(account_user.account_id, ''), '—') as account_id, logs.user_name as user_name, requester.department as department, 'MISO Staff' as role, 'Equipment' as type, CASE logs.action WHEN 'Equipment Request Approved' THEN 'Approved' WHEN 'Equipment Borrowed' THEN 'Borrowed' WHEN 'Equipment Request Rejected' THEN 'Rejected' WHEN 'Equipment Returned' THEN 'Returned' WHEN 'Equipment Return Extended' THEN 'Extended' WHEN 'Equipment Return Violation' THEN 'Overdue' WHEN 'Equipment Pickup Missed' THEN 'Missed pickup' ELSE 'Schedule adjusted' END as status, COALESCE(equipment.name, logs.description, '—') as record_name, logs.created_at as record_at");
 
-        return $eventRecords->unionAll($equipmentRecords);
+        $equipmentEditRecords = DB::table('activity_logs as logs')
+            ->join('users as account_user', 'account_user.id', '=', 'logs.user_id')
+            ->leftJoin('equipment', 'equipment.id', '=', 'logs.related_id')
+            ->where('logs.role', 'staff')
+            ->where('logs.related_type', Equipment::class)
+            ->where('logs.action', 'Equipment Updated')
+            ->selectRaw("logs.id as activity_id, COALESCE(NULLIF(account_user.employee_id, ''), NULLIF(account_user.account_id, ''), '—') as account_id, logs.user_name as user_name, COALESCE(NULLIF(logs.department, ''), '—') as department, 'MISO Staff' as role, 'Equipment' as type, 'Updated' as status, COALESCE(equipment.name, logs.description, '—') as record_name, logs.created_at as record_at");
+
+        return $eventRecords->unionAll($equipmentRecords)->unionAll($equipmentEditRecords);
     }
 
     private function departmentPerformanceRecordsQuery(): QueryBuilder
@@ -298,8 +340,8 @@ class ActivityLogController extends Controller
             ->leftJoin('equipment', 'equipment.id', '=', 'request.equipment_id')
             ->where('logs.role', 'department_user')
             ->where('logs.related_type', EquipmentRequest::class)
-            ->where('logs.action', 'Equipment Request Submitted')
-            ->selectRaw("logs.id as activity_id, COALESCE(NULLIF(account_user.employee_id, ''), NULLIF(account_user.account_id, ''), '—') as account_id, logs.user_name as user_name, COALESCE(NULLIF(account_user.department, ''), '—') as department, COALESCE(NULLIF(account_user.user_type, ''), NULLIF(account_user.position, ''), 'Department User') as role, 'Equipment' as type, request.status as status, COALESCE(equipment.name, '—') as record_name, logs.created_at as record_at");
+            ->whereIn('logs.action', ['Equipment Request Submitted', 'Equipment Return Requested', 'Equipment Returned'])
+            ->selectRaw("logs.id as activity_id, COALESCE(NULLIF(account_user.employee_id, ''), NULLIF(account_user.account_id, ''), '—') as account_id, logs.user_name as user_name, COALESCE(NULLIF(account_user.department, ''), '—') as department, COALESCE(NULLIF(account_user.user_type, ''), NULLIF(account_user.position, ''), 'Department User') as role, 'Equipment' as type, CASE logs.action WHEN 'Equipment Request Submitted' THEN request.status WHEN 'Equipment Return Requested' THEN 'Return requested' ELSE 'Returned' END as status, COALESCE(equipment.name, '—') as record_name, logs.created_at as record_at");
 
         return $eventRecords->unionAll($equipmentRecords);
     }
@@ -308,9 +350,11 @@ class ActivityLogController extends Controller
     {
         return match ($status) {
             'pending' => 'Pending',
-            'approved', 'borrowed' => 'Approved',
+            'approved' => 'Approved',
+            'borrowed' => 'Borrowed',
             'rejected' => 'Rejected',
             'returned' => 'Returned',
+            'missed' => 'Pickup missed',
             default => ucfirst($status),
         };
     }

@@ -27,7 +27,7 @@ class DashboardController extends Controller
         ];
 
         $upcomingEvents = Event::publicApproved()
-            ->where('starts_at', '>=', now())
+            ->where('ends_at', '>=', now())
             ->orderBy('starts_at')
             ->limit(8)
             ->get(['id', 'title', 'organizing_department', 'starts_at', 'ends_at', 'venue']);
@@ -66,7 +66,7 @@ class DashboardController extends Controller
                 'start_time' => $event->starts_at->format('g:i A'),
                 'end_time' => $event->ends_at->format('g:i A'),
                 'venue' => $event->venue,
-                'status' => 'approved',
+                'status' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved',
             ]);
 
         $pendingRequests = EventRequest::query()

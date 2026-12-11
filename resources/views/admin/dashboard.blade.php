@@ -37,7 +37,7 @@
                 <thead><tr><th>Event</th><th>Date &amp; time</th><th>Venue</th><th>Status</th></tr></thead>
                 <tbody>
                 @forelse($upcomingEvents as $event)
-                    <tr><td><strong>{{ $event->title }}</strong><br><small>{{ $event->organizing_department }}</small></td><td>{{ $event->starts_at->format('M j, Y') }}<br><small>{{ $event->starts_at->format('g:i A') }} – {{ $event->ends_at->format('g:i A') }}</small></td><td>{{ $event->venue }}</td><td><span class="badge approved">Approved</span></td></tr>
+                    <tr><td><strong>{{ $event->title }}</strong><br><small>{{ $event->organizing_department }}</small></td><td>{{ $event->starts_at->format('M j, Y') }}<br><small>{{ $event->starts_at->format('g:i A') }} – {{ $event->ends_at->format('g:i A') }}</small></td><td>{{ $event->venue }}</td><td><span class="badge {{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved' }}">{{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'Ongoing' : 'Approved' }}</span></td></tr>
                 @empty
                     <tr><td class="dashboard-empty-cell" colspan="4"><span class="empty-calendar-icon" aria-hidden="true">✓</span><strong>No upcoming events</strong><small>Approved events will appear here when scheduled.</small></td></tr>
                 @endforelse

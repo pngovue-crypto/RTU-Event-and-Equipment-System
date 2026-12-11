@@ -20,9 +20,10 @@ class LoginController extends Controller
         return view('auth.login');
     }
 
-    public function start(Request $request): RedirectResponse
+    public function start(Request $request, AccountActivityLogger $activityLogger): RedirectResponse
     {
         if (Auth::check()) {
+            $this->recordLogout($request, $activityLogger);
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -84,7 +85,7 @@ class LoginController extends Controller
             'last_login_at' => now(),
             'last_activity_at' => now(),
         ])->save();
-        if (in_array($user->role, ['staff', 'department_user'], true)) {
+        if (in_array($user->role, ['super_admin', 'admin', 'staff', 'department_user'], true)) {
             $activityLogger->record($request, $user, 'Login', 'User signed in.');
         }
 
@@ -101,10 +102,7 @@ class LoginController extends Controller
 
     public function destroy(Request $request, AccountActivityLogger $activityLogger): RedirectResponse
     {
-        $user = $request->user();
-        if ($user instanceof User && in_array($user->role, ['staff', 'department_user'], true)) {
-            $activityLogger->record($request, $user, 'Logout', 'User signed out.');
-        }
+        $this->recordLogout($request, $activityLogger);
 
         Auth::logout();
 
@@ -112,5 +110,13 @@ class LoginController extends Controller
         $request->session()->regenerateToken();
 
         return redirect()->route('login');
+    }
+
+    private function recordLogout(Request $request, AccountActivityLogger $activityLogger): void
+    {
+        $user = $request->user();
+        if ($user instanceof User && in_array($user->role, ['super_admin', 'admin', 'staff', 'department_user'], true)) {
+            $activityLogger->record($request, $user, 'Logout', 'User signed out.');
+        }
     }
 }

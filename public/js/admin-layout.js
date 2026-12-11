@@ -67,6 +67,17 @@
         link.addEventListener('click', () => closeMobileNavigation(false));
     });
 
+    const logoutDialog = document.querySelector('[data-nav-logout-dialog]');
+    document.querySelectorAll('[data-nav-logout-open]').forEach((button) => {
+        button.addEventListener('click', () => logoutDialog?.showModal());
+    });
+    logoutDialog?.querySelector('[data-nav-logout-cancel]')?.addEventListener('click', () => logoutDialog.close());
+    logoutDialog?.addEventListener('click', (event) => {
+        if (event.target === logoutDialog) {
+            logoutDialog.close();
+        }
+    });
+
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && shell.classList.contains('is-mobile-open')) {
             closeMobileNavigation();

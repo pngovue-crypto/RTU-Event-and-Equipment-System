@@ -8,7 +8,7 @@
             <label>First Name<input name="first_name" value="{{ old('first_name', $userAccount->first_name ?: explode(' ', $userAccount->name)[0]) }}" required></label>
             <label>Middle Name<input name="middle_name" value="{{ old('middle_name', $userAccount->middle_name) }}"></label>
             <label>Last Name<input name="last_name" value="{{ old('last_name', $userAccount->last_name) }}" required></label>
-            <label>Contact Email (optional)<input type="email" name="email" value="{{ old('email', $userAccount->email) }}"></label>
+            <label>Gmail Address<input type="email" value="{{ $userAccount->email }}" readonly aria-readonly="true"></label>
             <label>Contact Number<input name="contact_number" type="tel" value="{{ old('contact_number', $userAccount->contact_number) }}"></label>
             <label>Department<input name="department" value="{{ old('department', $userAccount->department) }}"></label>
             @if($userAccount->account_status === 'deactivated' && ! $userAccount->isAdmin())

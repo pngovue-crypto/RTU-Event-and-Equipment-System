@@ -1,4 +1,30 @@
 (() => {
+    const requestDateModal = document.querySelector('[data-own-request-date-modal]');
+    const requestDateOpen = document.querySelector('[data-own-request-date-open]');
+    if (requestDateModal && requestDateOpen) {
+        const closeButtons = requestDateModal.querySelectorAll('[data-own-request-date-close]');
+        const closeRequestDateModal = () => {
+            requestDateModal.hidden = true;
+            requestDateOpen.focus();
+        };
+
+        requestDateOpen.addEventListener('click', () => {
+            requestDateModal.hidden = false;
+            requestDateModal.querySelector('[data-own-request-date-close]').focus();
+        });
+        closeButtons.forEach((button) => button.addEventListener('click', closeRequestDateModal));
+        requestDateModal.addEventListener('click', (event) => {
+            if (event.target === requestDateModal) {
+                closeRequestDateModal();
+            }
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !requestDateModal.hidden) {
+                closeRequestDateModal();
+            }
+        });
+    }
+
     const datePicker = document.querySelector('[data-schedule-date-picker]');
     const datePickerButton = document.querySelector('[data-open-schedule-date-picker]');
 
@@ -148,8 +174,9 @@
         requestIdInput.value = requestId;
         methodInput.disabled = false;
         methodInput.value = 'PUT';
-        title.textContent = 'Edit Event Request';
-        submitLabel.textContent = 'Save Changes';
+        const isResubmittingRejectedRequest = button.dataset.requestStatus === 'rejected';
+        title.textContent = isResubmittingRejectedRequest ? 'Revise Rejected Request' : 'Edit Event Request';
+        submitLabel.textContent = isResubmittingRejectedRequest ? 'Resubmit for MISO Approval' : 'Save Changes';
         fileInput.required = false;
         fileHelp.textContent = 'Leave blank to keep your current documents. New uploads replace the existing documents.';
 

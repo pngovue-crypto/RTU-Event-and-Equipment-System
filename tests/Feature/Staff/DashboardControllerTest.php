@@ -26,6 +26,25 @@ class DashboardControllerTest extends TestCase
             ->assertDontSee('Back to Dashboard');
     }
 
+    public function test_staff_can_open_the_reports_hub_and_profile_settings_from_navigation(): void
+    {
+        $this->seed();
+        $staff = $this->makeUser('staff', 'reports-hub-staff');
+
+        $this->actingAs($staff)
+            ->get(route('staff.reports'))
+            ->assertOk()
+            ->assertSee('Event Reports')
+            ->assertSee('Equipment Request Reports')
+            ->assertSee('Equipment Inventory Reports');
+
+        $this->get(route('staff.events'))
+            ->assertOk()
+            ->assertSee('href="'.route('staff.reports').'"', false)
+            ->assertSee('href="'.route('profile.settings').'"', false)
+            ->assertSee('Profile Settings');
+    }
+
     public function test_staff_dashboard_shows_pending_requests_approvals_calendar_and_mobile_navigation(): void
     {
         $this->seed();

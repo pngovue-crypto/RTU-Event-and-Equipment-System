@@ -66,6 +66,7 @@ class DepartmentAccountCreationTest extends TestCase
             ->assertDontSee('name="course"', false)
             ->assertDontSee('name="year_level"', false)
             ->assertDontSee('name="address"', false)
+            ->assertDontSee('data-edit-email=', false)
             ->assertSee('data-password-toggle="create-account-password"', false)
             ->assertSee('data-password-strength-input="create-account-password-strength"', false);
 
@@ -195,6 +196,61 @@ class DepartmentAccountCreationTest extends TestCase
         ])->assertUnprocessable()
             ->assertJsonPath('errors.email.0', 'This email address is already assigned to another account.');
 
+        $this->assertSame('jordan.dean@gmail.com', $departmentUser->fresh()->email);
+    }
+
+    public function test_admin_cannot_change_existing_staff_or_department_user_email(): void
+    {
+        $this->authenticateAdmin();
+        $staffRole = Role::where('slug', 'staff')->firstOrFail();
+        $departmentRole = Role::where('slug', 'department_user')->firstOrFail();
+        $staff = User::factory()->create([
+            'account_id' => 'STF2026-31',
+            'employee_id' => 'STF2026-31',
+            'username' => 'STF2026-31',
+            'role' => 'staff',
+            'role_id' => $staffRole->id,
+            'first_name' => 'Morgan',
+            'last_name' => 'Staff',
+            'name' => 'Morgan Staff',
+            'email' => 'morgan.staff@gmail.com',
+            'account_status' => 'active',
+            'status' => 'active',
+        ]);
+        $departmentUser = User::factory()->create([
+            'account_id' => 'DEP2026-31',
+            'employee_id' => 'DEP2026-31',
+            'username' => 'DEP2026-31',
+            'role' => 'department_user',
+            'role_id' => $departmentRole->id,
+            'first_name' => 'Jordan',
+            'last_name' => 'Dean',
+            'name' => 'Jordan Dean',
+            'email' => 'jordan.dean@gmail.com',
+            'department' => 'College of Education (CEd)',
+            'user_type' => 'Dean',
+            'account_status' => 'active',
+            'status' => 'active',
+        ]);
+
+        $this->putJson(route('admin.users.update', $staff), [
+            'first_name' => 'Morgan',
+            'last_name' => 'Staff',
+            'email' => 'new.staff@gmail.com',
+            'account_status' => 'active',
+        ])->assertOk();
+
+        $this->putJson(route('admin.users.update', $departmentUser), [
+            'employee_id' => 'DEP2026-31',
+            'first_name' => 'Jordan',
+            'last_name' => 'Dean',
+            'email' => 'new.department@gmail.com',
+            'account_status' => 'active',
+            'user_type' => 'Dean',
+            'department' => 'College of Education (CEd)',
+        ])->assertOk();
+
+        $this->assertSame('morgan.staff@gmail.com', $staff->fresh()->email);
         $this->assertSame('jordan.dean@gmail.com', $departmentUser->fresh()->email);
     }
 

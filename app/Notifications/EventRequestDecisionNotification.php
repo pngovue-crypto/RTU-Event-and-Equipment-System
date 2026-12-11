@@ -2,6 +2,8 @@
 
 namespace App\Notifications;
 
+use App\Support\NotificationDelivery;
+use App\Support\SystemSettings;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
@@ -20,7 +22,7 @@ class EventRequestDecisionNotification extends Notification
 
     public function via(object $notifiable): array
     {
-        return ['database', 'mail'];
+        return app(NotificationDelivery::class)->channels($notifiable, 'approval_decisions', ['database', 'mail']);
     }
 
     public function toDatabase(object $notifiable): array
@@ -37,9 +39,7 @@ class EventRequestDecisionNotification extends Notification
             'starts_at' => $this->startsAt,
             'ends_at' => $this->endsAt,
             'status' => $this->status,
-            'message' => $approved
-                ? "Your event request {$reference} for {$this->title} was approved by MISO."
-                : "Your event request {$reference} for {$this->title} was not approved by MISO.",
+            'message' => $this->customMessage(),
         ];
     }
 
@@ -47,29 +47,35 @@ class EventRequestDecisionNotification extends Notification
     {
         $reference = 'EVT-'.str_pad((string) $this->requestId, 3, '0', STR_PAD_LEFT);
         $approved = $this->status === 'approved';
+        $customMessage = $this->customMessage();
+        $data = [
+            'recipientName' => $notifiable->name,
+            'reference' => $reference,
+            'eventTitle' => $this->title,
+            'department' => $this->department,
+            'venue' => $this->venue,
+            'startsAt' => $this->startsAt,
+            'endsAt' => $this->endsAt,
+            'statusLabel' => $approved ? 'APPROVED' : 'NOT APPROVED',
+            'approved' => $approved,
+            'remarks' => $this->remarks,
+            'customMessage' => $customMessage,
+        ];
 
-        $message = (new MailMessage)
+        return (new MailMessage)
             ->subject(($approved ? 'Event request approved: ' : 'Event request update: ').$this->title)
-            ->greeting('Hello '.$notifiable->name.',');
+            ->view('emails.event-request-decision', $data)
+            ->text('emails.event-request-decision-text', $data);
+    }
 
-        if ($approved) {
-            return $message
-                ->line("Your event request {$reference} has been approved by MISO.")
-                ->line("{$this->title} is scheduled for {$this->startsAt} at {$this->venue}.")
-                ->line('The approved event is now listed in the university event schedule.');
-        }
+    private function customMessage(): string
+    {
+        $template = (string) app(SystemSettings::class)->get('notifications.event_approval_template');
 
-        $message
-            ->line("Your event request {$reference} was not approved by MISO.")
-            ->line("Event: {$this->title}")
-            ->line("Department: {$this->department}")
-            ->line("Venue: {$this->venue}")
-            ->line("Schedule: {$this->startsAt} to {$this->endsAt}");
-
-        if (filled($this->remarks)) {
-            $message->line('MISO remarks: '.$this->remarks);
-        }
-
-        return $message->line('You may update your request details and submit a new request if needed.');
+        return strtr($template, [
+            '{reference}' => 'EVT-'.str_pad((string) $this->requestId, 3, '0', STR_PAD_LEFT),
+            '{event}' => $this->title,
+            '{status}' => $this->status === 'approved' ? 'approved' : 'not approved',
+        ]);
     }
 }

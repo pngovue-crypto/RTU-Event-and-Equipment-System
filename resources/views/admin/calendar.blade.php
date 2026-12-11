@@ -2,7 +2,7 @@
 @section('title', 'Calendar')
 @section('content')
 <div class="page-heading"><div><h2>{{ $month->format('F Y') }}</h2><p>Database-driven event reservation calendar.</p></div><div><a class="button-primary" href="?month={{ $month->copy()->subMonth()->format('Y-m') }}">‹ Previous</a> <a class="button-primary" href="?month={{ $month->copy()->addMonth()->format('Y-m') }}">Next ›</a></div></div>
-<div style="display:flex;gap:12px;margin-bottom:12px"><span class="badge approved">Approved</span><span class="badge pending">Pending</span><span class="badge rejected">Rejected</span><span class="badge" style="background:#eee;color:#666">Cancelled</span></div>
+<div style="display:flex;gap:12px;margin-bottom:12px"><span class="badge approved">Approved</span><span class="badge ongoing">Ongoing</span><span class="badge pending">Pending</span><span class="badge rejected">Rejected</span><span class="badge" style="background:#eee;color:#666">Cancelled</span></div>
 <section class="panel" style="padding:14px">
 <div style="display:grid;grid-template-columns:repeat(7,minmax(100px,1fr));gap:8px">
 @for($date=$month->copy()->startOfMonth()->startOfWeek(Sunday); $date <= $month->copy()->endOfMonth()->endOfWeek(Saturday); $date->addDay())

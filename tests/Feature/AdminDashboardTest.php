@@ -146,14 +146,183 @@ class AdminDashboardTest extends TestCase
             ->assertOk()
             ->assertSee('Event Report')
             ->assertSee('Event ID')
+            ->assertSee('Event Name')
             ->assertSee('Event Type')
             ->assertSee('Event Date')
             ->assertSee('Time In')
             ->assertSee('Time Out')
             ->assertSee('Status')
             ->assertSee('Venue')
+            ->assertSee('name="department"', false)
+            ->assertSee('All departments')
             ->assertSee('Visible Approved Event')
             ->assertDontSee('Hidden Pending Event');
+    }
+
+    public function test_admin_event_filters_keep_active_events_out_of_history_and_mark_ongoing_events(): void
+    {
+        $this->seed();
+        $this->travelTo('2026-12-10 12:00:00');
+        $admin = User::where('is_initial_admin', true)->firstOrFail();
+        Event::factory()->create([
+            'title' => 'Current Hall Event',
+            'organizing_department' => 'College of Research',
+            'category' => 'Research',
+            'venue' => 'North Hall',
+            'starts_at' => now()->subMinutes(30),
+            'ends_at' => now()->addMinutes(30),
+        ]);
+        Event::factory()->create([
+            'title' => 'Completed Hall Event',
+            'organizing_department' => 'College of Research',
+            'category' => 'Research',
+            'venue' => 'North Hall',
+            'starts_at' => now()->subHours(3),
+            'ends_at' => now()->subHours(2),
+        ]);
+        Event::factory()->create([
+            'title' => 'Different Venue Event',
+            'organizing_department' => 'College of Arts',
+            'category' => 'Academic',
+            'venue' => 'East Hall',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.approved-events', [
+                'department' => 'College of Research',
+                'category' => 'Research',
+                'venue' => 'North Hall',
+            ]))
+            ->assertOk()
+            ->assertSee('Current Hall Event')
+            ->assertSee('Ongoing')
+            ->assertDontSee('Completed Hall Event')
+            ->assertDontSee('Different Venue Event');
+
+        $this->getJson(route('admin.approved-events.history', [
+            'department' => 'College of Research',
+            'category' => 'Research',
+            'venue' => 'North Hall',
+        ]))
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.title', 'Completed Hall Event');
+    }
+
+    public function test_admin_can_load_approved_and_rejected_event_reports_inside_the_approved_events_page(): void
+    {
+        $this->seed();
+        $this->travelTo('2026-12-08 15:00:00');
+        $admin = User::where('is_initial_admin', true)->firstOrFail();
+        $departmentUser = $this->makeUser('department_user', 'report-requester');
+        $staff = $this->makeUser('staff', 'report-staff');
+        $approvedRequest = $departmentUser->eventRequests()->create([
+            'title' => 'Approved Report Event',
+            'description' => 'Approved report request.',
+            'category' => 'Academic',
+            'department' => 'Engineering',
+            'venue' => 'North Hall',
+            'starts_at' => now()->addDays(3),
+            'ends_at' => now()->addDays(3)->addHour(),
+            'status' => 'approved',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+        ]);
+        $departmentUser->eventRequests()->create([
+            'title' => 'Rejected Report Event',
+            'description' => 'Rejected report request.',
+            'category' => 'Academic',
+            'department' => 'Engineering',
+            'venue' => 'South Hall',
+            'starts_at' => now()->addDays(4),
+            'ends_at' => now()->addDays(4)->addHour(),
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+        ]);
+        $previousPeriodRequest = $departmentUser->eventRequests()->create([
+            'title' => 'Previous Period Approved Event',
+            'description' => 'Approved during the previous period.',
+            'category' => 'Academic',
+            'department' => 'Engineering',
+            'venue' => 'West Hall',
+            'starts_at' => now()->addDays(2),
+            'ends_at' => now()->addDays(2)->addHour(),
+            'status' => 'approved',
+            'processed_by' => $staff->id,
+            'processed_at' => now()->subDay(),
+        ]);
+        $previousPeriodRequest->forceFill([
+            'created_at' => now()->subDay(),
+            'updated_at' => now()->subDay(),
+        ])->save();
+        $departmentUser->eventRequests()->create([
+            'title' => 'Pending Report Event',
+            'description' => 'Still awaiting decision.',
+            'category' => 'Academic',
+            'department' => 'Engineering',
+            'venue' => 'East Hall',
+            'starts_at' => now()->addDays(5),
+            'ends_at' => now()->addDays(5)->addHour(),
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.approved-events'))
+            ->assertOk()
+            ->assertSee('data-admin-report-modal', false)
+            ->assertSee('data-report-current-count', false)
+            ->assertSee('data-report-charts-toggle', false)
+            ->assertSee('data-report-charts', false)
+            ->assertSee('name="period"', false)
+            ->assertSee('Print Report')
+            ->assertSee('Save CSV');
+
+        $this->getJson(route('admin.event-request-reports.data', ['period' => 'daily']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 1)
+            ->assertJsonPath('analytics.period.current_count', 3)
+            ->assertJsonPath('analytics.period.previous_count', 1)
+            ->assertJsonPath('analytics.period.change_percent', 200)
+            ->assertJsonPath('analytics.decisions.approved', 1)
+            ->assertJsonPath('analytics.decisions.rejected', 1)
+            ->assertJsonCount(2, 'records')
+            ->assertJsonFragment([
+                'event' => 'Approved Report Event',
+                'status' => 'Approved',
+            ])
+            ->assertJsonMissing(['event' => 'Pending Report Event']);
+
+        $this->getJson(route('admin.event-request-reports.data', ['status' => 'approved', 'period' => 'daily']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 0)
+            ->assertJsonPath('records.0.event', $approvedRequest->title);
+
+        $this->getJson(route('admin.event-request-reports.data', ['period' => 'weekly']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 2)
+            ->assertJsonPath('counts.rejected', 1)
+            ->assertJsonCount(3, 'records')
+            ->assertJsonFragment([
+                'event' => $previousPeriodRequest->title,
+                'status' => 'Approved',
+            ]);
+
+        $csv = $this->get(route('admin.event-request-reports.export', ['status' => 'approved', 'period' => 'daily']))
+            ->assertDownload('event-request-decisions.csv')
+            ->streamedContent();
+        $this->assertStringContainsString('Approved Report Event', $csv);
+        $csvRows = array_map('str_getcsv', explode("\n", trim($csv)));
+        $this->assertContains(['Requests received', '3'], $csvRows);
+        $this->assertContains(['Department User', '3'], $csvRows);
+        $this->assertContains(['Academic', '3'], $csvRows);
+        $this->assertStringNotContainsString('Rejected Report Event', $csv);
+
+        $this->actingAs($departmentUser)
+            ->getJson(route('admin.event-request-reports.data'))
+            ->assertForbidden();
     }
 
     public function test_admin_approved_events_page_searches_events_and_shows_event_status_counts(): void

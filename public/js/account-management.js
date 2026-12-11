@@ -153,7 +153,6 @@
             first_name: button.dataset.editFirstName || '',
             middle_name: button.dataset.editMiddleName || '',
             last_name: button.dataset.editLastName || '',
-            email: button.dataset.editEmail || '',
             contact_number: button.dataset.editContactNumber || '',
             account_status: button.dataset.editAccountStatus || 'active',
             user_type: button.dataset.editUserType || '',

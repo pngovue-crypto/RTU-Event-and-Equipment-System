@@ -13,15 +13,26 @@
         <div class="alert-success">{{ session('status') }}</div>
     @endif
 
-    <div class="page-heading dashboard-heading">
+    <div class="page-heading dashboard-heading" data-default-dashboard-view="{{ $personalPreferences['dashboard']['default_view'] }}">
         <div>
             <p class="dashboard-eyebrow">EVENTORA · MISO STAFF</p>
             <h2>{{ $greeting }}, {{ $firstName }}</h2>
             <p>Review incoming requests, recent approvals, and the event schedule.</p>
         </div>
-        <time class="dashboard-today" datetime="{{ now()->toDateString() }}">{{ now()->format('l, F j, Y') }}</time>
+        <time class="dashboard-today" datetime="{{ now()->toDateString() }}">{{ now()->format($personalPreferences['display']['date_format']) }}</time>
     </div>
 
+    @if ($personalPreferences['dashboard']['quick_access'] !== [])
+        <nav class="dashboard-quick-access" aria-label="Quick access">
+            @foreach ($personalPreferences['dashboard']['quick_access'] as $shortcut)
+                @if ($shortcut === 'events' && $canReviewEvents)<a href="{{ route('staff.events') }}">Event requests</a>@endif
+                @if ($shortcut === 'equipment' && $canManageEquipment)<a href="{{ route('staff.equipment-requests') }}">Equipment requests</a>@endif
+                @if ($shortcut === 'reports' && (auth()->user()->hasPermission('events.review') || auth()->user()->hasPermission('equipment.manage')))<a href="{{ route('staff.reports') }}">Reports</a>@endif
+            @endforeach
+        </nav>
+    @endif
+
+    @if (in_array('stats', $personalPreferences['dashboard']['widgets'], true))
     <div class="stats-grid">
         <article class="stat-card dashboard-stat-card stat-events">
             <span class="stat-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2Z"/></svg></span>
@@ -44,10 +55,11 @@
             <span class="stat-card-arrow" aria-hidden="true">↗</span>
         </article>
     </div>
+    @endif
 
     <div class="dashboard-main-grid staff-dashboard-main-grid">
         <div class="staff-dashboard-request-stack">
-            @if ($canReviewEvents)
+            @if ($canReviewEvents && in_array('pending_requests', $personalPreferences['dashboard']['widgets'], true))
                 <section class="panel dashboard-events-panel">
                     <div class="panel-header dashboard-panel-heading">
                         <div><h3>Pending Event Requests</h3><p>The latest requests awaiting a decision</p></div>
@@ -62,7 +74,7 @@
                                         <td>EVT-{{ str_pad((string) $eventRequest->id, 3, '0', STR_PAD_LEFT) }}</td>
                                         <td><strong>{{ $eventRequest->title }}</strong><br><small>{{ $eventRequest->department }}</small></td>
                                         <td>{{ $eventRequest->user?->name ?? 'Unknown requester' }}</td>
-                                        <td>{{ $eventRequest->starts_at->format('M j, Y') }}<br><small>{{ $eventRequest->starts_at->format('g:i A') }} – {{ $eventRequest->ends_at->format('g:i A') }}</small></td>
+                                        <td>{{ $eventRequest->starts_at->format($personalPreferences['display']['date_format']) }}<br><small>{{ $eventRequest->starts_at->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }} – {{ $eventRequest->ends_at->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }}</small></td>
                                         <td><span class="badge pending">Pending</span></td>
                                     </tr>
                                 @empty
@@ -74,7 +86,7 @@
                 </section>
             @endif
 
-            @if ($canManageEquipment)
+            @if ($canManageEquipment && in_array('pending_requests', $personalPreferences['dashboard']['widgets'], true))
                 <section class="panel dashboard-events-panel">
                     <div class="panel-header dashboard-panel-heading">
                         <div><h3>Pending Equipment Requests</h3><p>The latest borrowing requests to process</p></div>
@@ -89,7 +101,7 @@
                                         <td>BR-{{ str_pad((string) $equipmentRequest->id, 3, '0', STR_PAD_LEFT) }}</td>
                                         <td><strong>{{ $equipmentRequest->equipment?->name ?? 'Unavailable item' }}</strong><br><small>Quantity: {{ $equipmentRequest->quantity }}</small></td>
                                         <td>{{ $equipmentRequest->user?->name ?? 'Unknown requester' }}</td>
-                                        <td>{{ $equipmentRequest->needed_on->format('M j, Y') }}</td>
+                                        <td>{{ $equipmentRequest->needed_on->format($personalPreferences['display']['date_format']) }}</td>
                                         <td><span class="badge pending">Pending</span></td>
                                     </tr>
                                 @empty
@@ -102,7 +114,8 @@
             @endif
         </div>
 
-        <section class="panel dashboard-calendar-panel" data-calendar-widget data-initial-month="{{ $currentMonth->format('Y-m') }}" data-events-url="{{ route('staff.dashboard.calendar-events') }}">
+        @if (in_array('calendar', $personalPreferences['dashboard']['widgets'], true))
+        <section class="panel dashboard-calendar-panel" data-calendar-widget data-initial-month="{{ $currentMonth->format('Y-m') }}" data-default-view="{{ $personalPreferences['display']['calendar_view'] }}" data-events-url="{{ route('staff.dashboard.calendar-events') }}">
             <div class="panel-header dashboard-panel-heading">
                 <div><h3>Event Calendar</h3><p>Approved schedules and pending requests</p></div>
                 <button class="icon-button calendar-expand-button" type="button" data-calendar-open aria-label="Expand event calendar" title="Expand calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg></button>
@@ -118,8 +131,10 @@
                 <div class="calendar-legend"><span><i class="calendar-legend-dot today-dot"></i>Today</span><span><i class="calendar-legend-dot event-dot"></i>Approved Events</span><span><i class="calendar-legend-dot pending-dot"></i>Pending Requests</span></div>
             </div>
         </section>
+        @endif
     </div>
 
+    @if (in_array('recent_approvals', $personalPreferences['dashboard']['widgets'], true))
     <section class="staff-dashboard-approvals">
         @if ($canReviewEvents)
             <section class="panel dashboard-events-panel">
@@ -132,8 +147,8 @@
                                 <tr>
                                     <td><strong>{{ $eventRequest->title }}</strong><br><small>EVT-{{ str_pad((string) $eventRequest->id, 3, '0', STR_PAD_LEFT) }}</small></td>
                                     <td>{{ $eventRequest->department }}</td>
-                                    <td>{{ $eventRequest->starts_at->format('M j, Y') }}<br><small>{{ $eventRequest->starts_at->format('g:i A') }} – {{ $eventRequest->ends_at->format('g:i A') }}</small></td>
-                                    <td>{{ $eventRequest->processed_at?->format('M j, Y g:i A') ?? '—' }}<br><small>{{ $eventRequest->user?->name ?? 'Unknown requester' }}</small></td>
+                                    <td>{{ $eventRequest->starts_at->format($personalPreferences['display']['date_format']) }}<br><small>{{ $eventRequest->starts_at->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }} – {{ $eventRequest->ends_at->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }}</small></td>
+                                    <td>{{ $eventRequest->processed_at?->format($personalPreferences['display']['date_format'].' '.($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A')) ?? '—' }}<br><small>{{ $eventRequest->user?->name ?? 'Unknown requester' }}</small></td>
                                 </tr>
                             @empty
                                 <tr><td class="dashboard-empty-cell" colspan="4"><strong>No event approvals yet</strong><small>Your approved event requests will appear here.</small></td></tr>
@@ -156,8 +171,8 @@
                                     <td><strong>{{ $equipmentRequest->equipment?->name ?? 'Unavailable item' }}</strong><br><small>BR-{{ str_pad((string) $equipmentRequest->id, 3, '0', STR_PAD_LEFT) }}</small></td>
                                     <td>{{ $equipmentRequest->user?->name ?? 'Unknown requester' }}</td>
                                     <td>{{ $equipmentRequest->quantity }}</td>
-                                    <td>{{ $equipmentRequest->processed_at?->format('M j, Y g:i A') ?? '—' }}</td>
-                                    <td><span class="badge approved">Borrowed</span></td>
+                                    <td>{{ $equipmentRequest->processed_at?->format($personalPreferences['display']['date_format'].' '.($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A')) ?? '—' }}</td>
+                                    <td><span class="badge {{ $equipmentRequest->status === 'reserved' ? 'pending' : 'approved' }}">{{ ucfirst($equipmentRequest->status) }}</span></td>
                                 </tr>
                             @empty
                                 <tr><td class="dashboard-empty-cell" colspan="5"><strong>No equipment approvals yet</strong><small>Your approved borrowings will appear here.</small></td></tr>
@@ -168,6 +183,7 @@
             </section>
         @endif
     </section>
+    @endif
 
     <div class="calendar-modal" data-calendar-modal hidden aria-hidden="true">
         <button class="calendar-modal-backdrop" type="button" data-calendar-close aria-label="Close calendar"></button>

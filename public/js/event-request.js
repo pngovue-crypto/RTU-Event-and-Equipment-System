@@ -66,14 +66,34 @@
             schedulePanel.hidden = false;
             if (payload.schedule.length === 0) {
                 const item = document.createElement('li');
-                item.textContent = 'No pending or approved reservations for this venue and date.';
+                item.className = 'venue-schedule-empty';
+                const icon = document.createElement('span');
+                icon.className = 'venue-schedule-empty-icon';
+                icon.setAttribute('aria-hidden', 'true');
+                icon.textContent = '✓';
+                const copy = document.createElement('span');
+                copy.className = 'venue-schedule-empty-copy';
+                const heading = document.createElement('strong');
+                heading.textContent = 'This venue is open';
+                const description = document.createElement('small');
+                description.textContent = 'No pending requests or approved bookings for the selected date.';
+                copy.append(heading, description);
+                item.append(icon, copy);
                 scheduleList.append(item);
                 return;
             }
 
             for (const reservation of payload.schedule) {
                 const item = document.createElement('li');
-                item.textContent = `${reservation.starts_at}–${reservation.ends_at} · ${reservation.department} · ${reservation.status}`;
+                item.className = `venue-schedule-item is-${reservation.status}`;
+                const time = document.createElement('span');
+                time.className = 'venue-schedule-time';
+                time.textContent = `${reservation.starts_at} – ${reservation.ends_at}`;
+                const event = document.createElement('strong');
+                event.textContent = reservation.title || 'Reserved event';
+                const details = document.createElement('small');
+                details.textContent = `${reservation.department} · ${reservation.status === 'approved' ? 'Approved' : 'Pending approval'}`;
+                item.append(time, event, details);
                 scheduleList.append(item);
             }
 

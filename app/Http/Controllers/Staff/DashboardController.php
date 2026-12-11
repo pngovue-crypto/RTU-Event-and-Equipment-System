@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Staff;
 
 use App\Http\Controllers\Controller;
-use App\Models\Event;
 use App\Models\EquipmentRequest;
+use App\Models\Event;
 use App\Models\EventRequest;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -35,7 +35,7 @@ class DashboardController extends Controller
             : collect();
         $approvedEquipment = $canManageEquipment
             ? EquipmentRequest::with(['user', 'equipment'])
-                ->where('status', 'borrowed')
+                ->whereIn('status', ['reserved', 'borrowed'])
                 ->where('processed_by', $staff->id)
                 ->latest('processed_at')
                 ->limit(5)
@@ -52,7 +52,7 @@ class DashboardController extends Controller
                 ? EventRequest::where('status', 'approved')->where('processed_by', $staff->id)->count()
                 : 0,
             'approved_equipment' => $canManageEquipment
-                ? EquipmentRequest::where('status', 'borrowed')->where('processed_by', $staff->id)->count()
+                ? EquipmentRequest::whereIn('status', ['reserved', 'borrowed'])->where('processed_by', $staff->id)->count()
                 : 0,
         ];
         $currentMonth = CarbonImmutable::now()->startOfMonth();
@@ -96,7 +96,7 @@ class DashboardController extends Controller
                 'start_time' => $event->starts_at->format('g:i A'),
                 'end_time' => $event->ends_at->format('g:i A'),
                 'venue' => $event->venue,
-                'status' => 'approved',
+                'status' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved',
                 'sort_at' => $event->starts_at->toIso8601String(),
             ]);
 

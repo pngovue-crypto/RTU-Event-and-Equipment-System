@@ -146,3 +146,58 @@ document.querySelectorAll('[data-code-form]').forEach((codeForm) => {
 
     updateCodeValue();
 });
+
+const loginIllustration = document.querySelector('[data-login-illustration]');
+
+if (loginIllustration) {
+    const pupils = [...loginIllustration.querySelectorAll('[data-login-pupil]')];
+    const authPage = loginIllustration.closest('.auth-page');
+
+    const resetPupils = () => {
+        pupils.forEach((pupil) => {
+            pupil.style.transform = '';
+            pupil.dataset.offsetX = '0';
+            pupil.dataset.offsetY = '0';
+        });
+    };
+
+    authPage?.addEventListener('pointermove', (event) => {
+        if (loginIllustration.classList.contains('is-password-focused')) {
+            return;
+        }
+
+        pupils.forEach((pupil) => {
+            const bounds = pupil.getBoundingClientRect();
+            const centerX = bounds.left + bounds.width / 2 - Number(pupil.dataset.offsetX || 0);
+            const centerY = bounds.top + bounds.height / 2 - Number(pupil.dataset.offsetY || 0);
+            const deltaX = event.clientX - centerX;
+            const deltaY = event.clientY - centerY;
+            const offsetX = Math.max(-4, Math.min(4, deltaX / 45));
+            const offsetY = Math.max(-4, Math.min(4, deltaY / 45));
+
+            pupil.dataset.offsetX = String(offsetX);
+            pupil.dataset.offsetY = String(offsetY);
+            pupil.style.transform = `translate(${offsetX}px, ${offsetY}px)`;
+        });
+    });
+
+    authPage?.addEventListener('pointerleave', resetPupils);
+
+    const isPasswordControl = (element) => element instanceof Element
+        && (element.matches('input[type="password"]') || element.matches('[data-password-toggle]'));
+
+    document.addEventListener('focusin', (event) => {
+        if (isPasswordControl(event.target)) {
+            loginIllustration.classList.add('is-password-focused');
+            resetPupils();
+        }
+    });
+
+    document.addEventListener('focusout', () => {
+        window.setTimeout(() => {
+            if (!isPasswordControl(document.activeElement)) {
+                loginIllustration.classList.remove('is-password-focused');
+            }
+        }, 0);
+    });
+}

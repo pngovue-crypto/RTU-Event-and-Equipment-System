@@ -11,7 +11,7 @@
     </div>
     <div class="container details-layout">
         <div class="details-copy">
-            <span class="approved-badge details-approved">MISO Approved</span>
+            <span class="approved-badge details-approved {{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : '' }}">{{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'Ongoing now' : 'MISO Approved' }}</span>
             <span class="catalog-category">{{ $event->category }}</span>
             <h1>{{ $event->title }}</h1>
             <p>{{ $event->description }}</p>

@@ -94,6 +94,38 @@ class DashboardControllerTest extends TestCase
             ->assertSee('<h2>Good evening, Avery</h2>', false);
     }
 
+    public function test_department_navigation_shows_unread_decision_updates(): void
+    {
+        $this->seed();
+        $departmentUser = $this->makeDepartmentUser('department-notification-badge');
+        $departmentUser->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => 'App\\Notifications\\EventRequestDecisionNotification',
+            'data' => [
+                'title' => 'Event request approved',
+                'message' => 'Your event request was approved.',
+            ],
+        ]);
+        $departmentUser->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => 'App\\Notifications\\EquipmentWorkflowNotification',
+            'data' => [
+                'type' => 'equipment_return_accepted',
+                'equipment_request_id' => 42,
+                'title' => 'Equipment return accepted',
+                'message' => 'Your equipment return was accepted.',
+            ],
+        ]);
+
+        $this->actingAs($departmentUser)
+            ->get(route('department.approved-events'))
+            ->assertOk()
+            ->assertSee('1 unread event updates')
+            ->assertSee('<span class="admin-nav-badge admin-nav-badge-notification" aria-label="1 unread event updates">1</span>', false)
+            ->assertSee('1 new equipment updates')
+            ->assertSee('2 unread notifications');
+    }
+
     public function test_department_approved_events_page_shows_the_selected_day_schedule(): void
     {
         $this->seed();
@@ -127,6 +159,7 @@ class DashboardControllerTest extends TestCase
             ->assertSee('Your request')
             ->assertSee('Upcoming Approved Forum')
             ->assertSee('data-event-card', false)
+            ->assertSee('min="100"', false)
             ->assertSee('aria-label="Create event request"', false)
             ->assertDontSee('Search Events')
             ->assertDontSee('Past Approved Forum')
@@ -140,7 +173,7 @@ class DashboardControllerTest extends TestCase
         $departmentUser = $this->makeDepartmentUser('department-calendar-owner');
         $otherDepartmentUser = $this->makeDepartmentUser('department-calendar-other');
         $selectedDate = now()->addDays(4);
-        $this->createEventRequest($departmentUser, [
+        $ownPendingRequest = $this->createEventRequest($departmentUser, [
             'title' => 'My Pending Forum',
             'status' => 'pending',
             'starts_at' => $selectedDate->copy()->setTime(9, 0),
@@ -151,6 +184,12 @@ class DashboardControllerTest extends TestCase
             'status' => 'approved',
             'starts_at' => $selectedDate->copy()->setTime(11, 0),
             'ends_at' => $selectedDate->copy()->setTime(12, 0),
+        ]);
+        $secondOwnRequest = $this->createEventRequest($departmentUser, [
+            'title' => 'My Second Upcoming Forum',
+            'status' => 'pending',
+            'starts_at' => $selectedDate->copy()->addDays(2)->setTime(9, 0),
+            'ends_at' => $selectedDate->copy()->addDays(2)->setTime(10, 0),
         ]);
         $this->createEventRequest($otherDepartmentUser, [
             'title' => 'Other User Pending Forum',
@@ -180,11 +219,18 @@ class DashboardControllerTest extends TestCase
             ->assertSee('My Approved Forum')
             ->assertSee('Another Department Forum')
             ->assertDontSee('Other User Pending Forum')
-            ->assertSee('aria-label="Go to the date of your next event request"', false)
+            ->assertSee('data-own-request-date-open', false)
+            ->assertSee('data-own-request-date-modal', false)
+            ->assertSee('Go to your event request')
             ->assertSee('href="'.e(route('department.approved-events', [
                 'date' => $selectedDate->toDateString(),
-                'search' => '',
-            ])).'"', false)
+            ])).'#event-request-'.$ownPendingRequest->id.'"', false)
+            ->assertSee('href="'.e(route('department.approved-events', [
+                'date' => $secondOwnRequest->starts_at->toDateString(),
+            ])).'#event-request-'.$secondOwnRequest->id.'"', false)
+            ->assertViewHas('ownEventRequests', fn ($requests): bool => $requests->contains('id', $ownPendingRequest->id)
+                && $requests->contains('id', $ownApprovedRequest->id)
+                && $requests->contains('id', $secondOwnRequest->id))
             ->assertSee('data-schedule-date-picker', false)
             ->assertSee('data-open-schedule-date-picker', false)
             ->assertSee('aria-label="Choose schedule date"', false)
@@ -308,6 +354,7 @@ class DashboardControllerTest extends TestCase
             ->assertSee('Notifications')
             ->assertSee('Your event request received an update.')
             ->assertSee('Mark read')
+            ->assertSee('Mark all read')
             ->assertDontSee('A private notification.');
 
         $this->post(route('notifications.read', $otherNotification->id))
@@ -327,6 +374,48 @@ class DashboardControllerTest extends TestCase
             ->assertSee('class="admin-feedback-toast"', false)
             ->assertSee('Notification marked as read.')
             ->assertDontSee('class="alert-success" role="status">Notification marked as read.', false);
+    }
+
+    public function test_mark_all_notifications_read_updates_only_the_authenticated_users_unread_notifications(): void
+    {
+        $this->seed();
+        $departmentUser = $this->makeDepartmentUser('department-notification-bulk-owner');
+        $otherDepartmentUser = $this->makeDepartmentUser('department-notification-bulk-other');
+        $firstNotification = $departmentUser->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => EventRequestSubmittedNotification::class,
+            'data' => ['message' => 'First unread notification.'],
+        ]);
+        $secondNotification = $departmentUser->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => EventRequestSubmittedNotification::class,
+            'data' => ['message' => 'Second unread notification.'],
+        ]);
+        $otherNotification = $otherDepartmentUser->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => EventRequestSubmittedNotification::class,
+            'data' => ['message' => 'Another user notification.'],
+        ]);
+
+        $this->actingAs($departmentUser)
+            ->from(route('department.dashboard'))
+            ->post(route('notifications.read-all'))
+            ->assertRedirect(route('department.dashboard'))
+            ->assertSessionHas('toast', 'All notifications marked as read.');
+
+        $this->assertNotNull($firstNotification->fresh()->read_at);
+        $this->assertNotNull($secondNotification->fresh()->read_at);
+        $this->assertNull($otherNotification->fresh()->read_at);
+
+        $this->get(route('department.dashboard'))
+            ->assertOk()
+            ->assertDontSee('Mark all read');
+    }
+
+    public function test_guests_cannot_mark_notifications_read(): void
+    {
+        $this->post(route('notifications.read-all'))
+            ->assertRedirect(route('login'));
     }
 
     public function test_department_profile_settings_keeps_the_department_navigation_visible(): void

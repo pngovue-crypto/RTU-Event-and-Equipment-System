@@ -7,7 +7,7 @@
         <div>
             <p class="dashboard-eyebrow">EVENTORA · CAMPUS SCHEDULE</p>
             <h2>Upcoming Event Schedule</h2>
-            <p>View approved campus events and track your own pending requests.</p>
+            <p>View approved campus events and track your pending or rejected requests.</p>
         </div>
         <div class="department-events-actions">
             <button class="button-primary department-create-request-button" type="button" data-create-request-open aria-label="Create event request">
@@ -64,7 +64,7 @@
                 <div>
                     <p class="dashboard-eyebrow">SCHEDULE VIEW</p>
                     <h3>{{ $selectedDate->format('F, Y') }}</h3>
-                    <p>{{ $selectedDate->format('l, F j, Y') }}</p>
+                    <p>{{ $selectedDate->format($personalPreferences['display']['date_format']) }}</p>
                 </div>
             </div>
             <form class="department-event-search" method="GET" action="{{ route('department.approved-events') }}" role="search" data-live-search>
@@ -78,10 +78,10 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1Zm3 8h2m3 0h2m-7 4h2m3 0h2"/></svg>
                     </button>
                 </div>
-                @if ($nextOwnRequestDate !== null)
-                    <a class="department-next-request-link" href="{{ route('department.approved-events', ['date' => $nextOwnRequestDate, 'search' => $search]) }}" aria-label="Go to the date of your next event request" title="Go to your next request date">
+                @if ($ownEventRequests->isNotEmpty())
+                    <button class="department-next-request-link" type="button" aria-label="Choose one of your event request dates" title="Go to one of your request dates" data-own-request-date-open>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1Zm4 8 2 2 4-4"/></svg>
-                    </a>
+                    </button>
                 @endif
                 @if ($search !== '')
                     <a class="department-event-search-clear" href="{{ route('department.approved-events', ['date' => $selectedDate->toDateString()]) }}">Clear</a>
@@ -90,7 +90,7 @@
         </div>
 
         <nav class="department-calendar-days" aria-label="Choose a schedule date">
-            <a class="department-calendar-week-link" href="{{ route('department.approved-events', ['date' => $previousWeekDate, 'search' => $search]) }}" aria-label="Previous week">&lsaquo;</a>
+            <a class="department-calendar-week-link" href="{{ route('department.approved-events', ['date' => $previousWeekDate, 'search' => $search]) }}" aria-label="Previous {{ $calendarView }}">&lsaquo;</a>
             @foreach ($calendarDates as $calendarDate)
                 @php($calendarDateStatus = $calendarStatusByDate[$calendarDate->toDateString()] ?? null)
                 <a class="department-calendar-day {{ $calendarDate->isSameDay($selectedDate) ? 'active' : '' }} {{ $calendarDateStatus ? 'has-'.$calendarDateStatus : '' }} {{ $calendarDate->lessThan(today()) ? 'is-past' : '' }}" href="{{ route('department.approved-events', ['date' => $calendarDate->toDateString(), 'search' => $search]) }}" @if ($calendarDate->isSameDay($selectedDate)) aria-current="date" @endif>
@@ -104,29 +104,31 @@
                     @endif
                 </a>
             @endforeach
-            <a class="department-calendar-week-link" href="{{ route('department.approved-events', ['date' => $nextWeekDate, 'search' => $search]) }}" aria-label="Next week">&rsaquo;</a>
+            <a class="department-calendar-week-link" href="{{ route('department.approved-events', ['date' => $nextWeekDate, 'search' => $search]) }}" aria-label="Next {{ $calendarView }}">&rsaquo;</a>
         </nav>
 
         <div class="department-schedule-legend" aria-label="Event status legend">
             <span><i class="approved" aria-hidden="true"></i> Approved</span>
+            <span><i class="ongoing" aria-hidden="true"></i> Ongoing</span>
             <span><i class="pending" aria-hidden="true"></i> Pending approval</span>
+            <span><i class="rejected" aria-hidden="true"></i> Rejected</span>
             <span><i class="own" aria-hidden="true"></i> Your request</span>
         </div>
 
         @if ($scheduleEvents->isNotEmpty())
             <div class="department-schedule-timeline">
                 @foreach ($scheduleEvents as $scheduleEvent)
-                    <article class="department-schedule-entry status-{{ $scheduleEvent['status'] }} {{ $scheduleEvent['is_own_request'] ? 'is-own' : '' }} {{ $scheduleEvent['is_past'] ? 'is-past' : '' }}" data-event-card data-event-status="{{ $scheduleEvent['status'] }}" data-own-request="{{ $scheduleEvent['is_own_request'] ? 'true' : 'false' }}" data-event-date="{{ $scheduleEvent['starts_at']->toDateString() }}">
+                    <article id="{{ $scheduleEvent['dom_id'] }}" class="department-schedule-entry status-{{ $scheduleEvent['status'] }} {{ $scheduleEvent['is_own_request'] ? 'is-own' : '' }} {{ $scheduleEvent['is_past'] ? 'is-past' : '' }}" data-event-card data-event-status="{{ $scheduleEvent['status'] }}" data-own-request="{{ $scheduleEvent['is_own_request'] ? 'true' : 'false' }}" data-event-date="{{ $scheduleEvent['starts_at']->toDateString() }}">
                         <div class="department-schedule-time">
-                            <strong>{{ $scheduleEvent['starts_at']->format('g:i') }}</strong>
-                            <span>{{ $scheduleEvent['starts_at']->format('A') }}</span>
-                            <small>to {{ $scheduleEvent['ends_at']->format('g:i A') }}</small>
+                            <strong>{{ $scheduleEvent['starts_at']->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i') }}</strong>
+                            @if ($personalPreferences['display']['time_format'] !== '24h')<span>{{ $scheduleEvent['starts_at']->format('A') }}</span>@endif
+                            <small>to {{ $scheduleEvent['ends_at']->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }}</small>
                         </div>
                         <div class="department-schedule-rail" aria-hidden="true"><span></span></div>
                         <div class="department-schedule-card">
                             <div class="department-schedule-copy">
                                 <div class="department-schedule-card-heading">
-                                    <span class="department-schedule-status">{{ $scheduleEvent['status'] === 'pending' ? 'Pending approval' : 'Approved' }}</span>
+                                    <span class="department-schedule-status">{{ $scheduleEvent['status'] === 'pending' ? 'Pending approval' : ($scheduleEvent['status'] === 'rejected' ? 'Rejected' : ($scheduleEvent['status'] === 'ongoing' ? 'Ongoing' : 'Approved')) }}</span>
                                     @if ($scheduleEvent['is_own_request'])
                                         <span class="department-schedule-own">Your request</span>
                                     @endif
@@ -141,18 +143,22 @@
                                         {{ $scheduleEvent['title'] }}
                                     @endif
                                 </h4>
-                                <p>{{ $scheduleEvent['starts_at']->format('M j, Y') }} · {{ $scheduleEvent['category'] }} · {{ $scheduleEvent['department'] }}</p>
+                                <p>{{ $scheduleEvent['starts_at']->format($personalPreferences['display']['date_format']) }} · {{ $scheduleEvent['category'] }} · {{ $scheduleEvent['department'] }}</p>
                                 <div class="department-schedule-details">
                                     <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Zm0-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>{{ $scheduleEvent['venue'] }}</span>
-                                    <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ $scheduleEvent['starts_at']->format('g:i A') }} – {{ $scheduleEvent['ends_at']->format('g:i A') }}</span>
+                                    <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ $scheduleEvent['starts_at']->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }} – {{ $scheduleEvent['ends_at']->format($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A') }}</span>
                                 </div>
-                                @if ($scheduleEvent['status'] === 'pending')
+                                @if ($scheduleEvent['status'] === 'rejected' && filled($scheduleEvent['rejection_reason'] ?? null))
+                                    <p class="department-schedule-rejection-note"><strong>MISO note:</strong> {{ $scheduleEvent['rejection_reason'] }}</p>
+                                @endif
+                                @if (in_array($scheduleEvent['status'], ['pending', 'rejected'], true))
                                     <div class="department-request-actions">
                                         <button
                                             class="department-edit-request-button"
                                             type="button"
                                             data-edit-request-open
                                             data-request-id="{{ $scheduleEvent['event_request_id'] }}"
+                                            data-request-status="{{ $scheduleEvent['status'] }}"
                                             data-title="{{ $scheduleEvent['title'] }}"
                                             data-category="{{ $scheduleEvent['category'] }}"
                                             data-description="{{ $scheduleEvent['description'] }}"
@@ -166,15 +172,21 @@
                                             data-existing-files='@json(collect($scheduleEvent["supporting_files"])->pluck("name")->all())'
                                         >
                                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/></svg>
-                                            Edit Request
+                                            {{ $scheduleEvent['status'] === 'rejected' ? 'Edit & Resubmit' : 'Edit Request' }}
                                         </button>
-                                        <form method="POST" action="{{ route('department.event-requests.remind', $scheduleEvent['event_request_id']) }}">
-                                            @csrf
-                                            <button class="department-remind-request-button" type="submit" aria-label="Remind MISO about this pending request">
-                                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg>
-                                                Remind MISO <span>{{ $scheduleEvent['reminder_count'] }}/5</span>
-                                            </button>
-                                        </form>
+                                        @if ($scheduleEvent['status'] === 'pending')
+                                            <form method="POST" action="{{ route('department.event-requests.remind', $scheduleEvent['event_request_id']) }}">
+                                                @csrf
+                                                <button class="department-remind-request-button" type="submit" aria-label="Remind MISO about this pending request">
+                                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/></svg>
+                                                    Remind MISO <span>{{ $scheduleEvent['reminder_count'] }}/5</span>
+                                                </button>
+                                            </form>
+                                            <form method="POST" action="{{ route('department.event-requests.cancel', $scheduleEvent['event_request_id']) }}" onsubmit="return confirm('Cancel this pending event request?')">
+                                                @csrf
+                                                <button class="department-remind-request-button" type="submit">Cancel request</button>
+                                            </form>
+                                        @endif
                                     </div>
                                 @endif
                             </div>
@@ -182,13 +194,27 @@
                                 <span class="department-event-art-glow"></span>
                                 <span class="department-event-art-orbit"></span>
                                 <svg viewBox="0 0 240 150">
-                                    <path class="department-venue-building" d="m24 61 96-45 96 45v72H24V61Z"/>
-                                    <path d="M17 63h206M34 71h172M34 128h172"/>
-                                    <path d="M47 73v49m28-49v49m90-49v49m28-49v49"/>
-                                    <path class="department-venue-window" d="M53 82h14v18H53zm28 0h14v18H81zm64 0h14v18h-14zm28 0h14v18h-14z"/>
-                                    <path class="department-venue-entry" d="M103 130v-25a17 17 0 0 1 34 0v25m-41 0h48m-55 7h62"/>
-                                    <path d="M108 45h24m-12-8v8m-5 5h10"/>
-                                    <path class="department-venue-ground" d="M12 137h216"/>
+                                    @if ($scheduleEvent['art_variant'] === 0)
+                                        <path class="department-venue-building" d="M39 48h162v83H39z"/>
+                                        <path d="M27 48h186l-15-16H42zM29 55h182"/>
+                                        <path class="department-venue-window" d="M52 65h34v48H52zm47 0h42v48H99zm55 0h34v48h-34z"/>
+                                        <path class="department-venue-entry" d="M105 131V88h30v43m-38 0h46"/>
+                                        <path class="department-venue-ground" d="M17 138h206"/>
+                                    @elseif ($scheduleEvent['art_variant'] === 1)
+                                        <path class="department-venue-stage" d="M34 37h172v78H34z"/>
+                                        <path class="department-venue-curtain" d="M34 37h34v78H34zm138 0h34v78h-34z"/>
+                                        <path class="department-venue-platform" d="M23 118h194v14H23z"/>
+                                        <path class="department-venue-entry" d="M96 117V72h48v45m-26-45v-14h26v14m-21 0v-8"/>
+                                        <path class="department-venue-ground" d="M16 138h208"/>
+                                        <path class="department-venue-light" d="m51 24 11 13m127-13-11 13"/>
+                                    @else
+                                        <path class="department-venue-canopy" d="M43 50h154l-12 27H55z"/>
+                                        <path d="M55 77v55m130-55v55M43 50l18-18h118l18 18M31 132h178"/>
+                                        <path class="department-venue-table" d="M71 91h98v24H71zm-8 24h114m-101 0v17m88-17v17"/>
+                                        <path class="department-venue-ground" d="M18 139h204"/>
+                                        <circle class="department-venue-light" cx="89" cy="63" r="3"/>
+                                        <circle class="department-venue-light" cx="151" cy="63" r="3"/>
+                                    @endif
                                 </svg>
                                 <span class="department-event-art-spark spark-one"></span>
                                 <span class="department-event-art-spark spark-two"></span>
@@ -201,10 +227,30 @@
             <div class="department-schedule-empty">
                 <span aria-hidden="true">◇</span>
                 <h4>{{ $search !== '' ? 'No events matched your search' : 'No events scheduled for this day' }}</h4>
-                <p>{{ $search !== '' ? 'Try another event name, venue, or department.' : 'Approved campus events and your pending requests will appear here.' }}</p>
+                <p>{{ $search !== '' ? 'Try another event name, venue, or department.' : 'Approved campus events and your pending or rejected requests will appear here.' }}</p>
             </div>
         @endif
     </section>
+
+    @if ($ownEventRequests->isNotEmpty())
+        <div class="event-workflow-modal" data-own-request-date-modal hidden>
+            <section class="event-workflow-dialog own-request-date-dialog" role="dialog" aria-modal="true" aria-labelledby="own-request-date-title">
+                <header>
+                    <div><h2 id="own-request-date-title">Go to your event request</h2><p>Select one of your requests to open its schedule date.</p></div>
+                    <button type="button" aria-label="Close request date chooser" data-own-request-date-close>&times;</button>
+                </header>
+                <div class="own-request-date-list">
+                    @foreach ($ownEventRequests as $ownEventRequest)
+                        <a class="own-request-date-choice" href="{{ route('department.approved-events', ['date' => $ownEventRequest->starts_at->toDateString()]) }}#event-request-{{ $ownEventRequest->id }}">
+                            <span class="badge {{ $ownEventRequest->status }}">{{ $ownEventRequest->status === 'pending' ? 'Pending approval' : ucfirst($ownEventRequest->status) }}</span>
+                            <span class="own-request-date-copy"><strong>{{ $ownEventRequest->title }}</strong><small>{{ $ownEventRequest->venue }}</small></span>
+                            <time datetime="{{ $ownEventRequest->starts_at->toIso8601String() }}">{{ $ownEventRequest->starts_at->format($personalPreferences['display']['date_format'].' · '.($personalPreferences['display']['time_format'] === '24h' ? 'H:i' : 'g:i A')) }}</time>
+                        </a>
+                    @endforeach
+                </div>
+            </section>
+        </div>
+    @endif
 
     @php($isEditingRequest = filled(old('event_request_id')))
     <div class="event-workflow-modal department-request-modal" data-create-request-modal role="presentation" @if ($errors->any()) @else hidden @endif>
@@ -270,7 +316,8 @@
                             @error('event_date')<small class="catalog-error">{{ $message }}</small>@enderror
                         </label>
                         <label>Expected Number of Participants *
-                            <input name="expected_participants" type="number" min="1" max="100000" value="{{ old('expected_participants') }}" required>
+                            <input name="expected_participants" type="number" min="100" max="100000" value="{{ old('expected_participants') }}" required>
+                            <small class="participant-minimum-hint">Minimum 100 participants.</small>
                             @error('expected_participants')<small class="catalog-error">{{ $message }}</small>@enderror
                         </label>
                         <label>Start Time *
@@ -294,7 +341,10 @@
                             @error('other_venue')<small class="catalog-error">{{ $message }}</small>@enderror
                         </label>
                         <div class="request-schedule-panel department-request-full" data-schedule-panel hidden>
-                            <strong>Venue schedule for this date</strong>
+                            <div class="request-schedule-heading">
+                                <span class="request-schedule-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                                <div><strong>Venue schedule for this date</strong><small>Review existing requests and approved bookings before submitting.</small></div>
+                            </div>
                             <ul data-schedule-list></ul>
                         </div>
                     </div>

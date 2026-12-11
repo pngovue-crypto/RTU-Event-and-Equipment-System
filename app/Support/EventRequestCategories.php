@@ -14,4 +14,14 @@ final class EventRequestCategories
         'Meeting',
         'Other',
     ];
+
+    /**
+     * @return array<int, string>
+     */
+    public static function options(): array
+    {
+        $categories = app(SystemSettings::class)->get('events.categories', self::ALL);
+
+        return is_array($categories) && $categories !== [] ? $categories : self::ALL;
+    }
 }

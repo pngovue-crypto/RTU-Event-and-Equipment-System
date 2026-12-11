@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\AccountActivityLogger;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -35,7 +36,7 @@ class ResetPasswordController extends Controller
         return view('auth.reset-password', ['email' => $email]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, AccountActivityLogger $activityLogger): RedirectResponse
     {
         $credentials = $request->validate([
             'password' => ['required', 'confirmed', PasswordRule::defaults()],
@@ -70,6 +71,7 @@ class ResetPasswordController extends Controller
 
             event(new PasswordReset($user));
         });
+        $activityLogger->record($request, $user, 'Password Changed', 'Reset the account password.');
 
         $request->session()->forget(['password_reset_verified_email', 'password_reset_verified_at']);
 

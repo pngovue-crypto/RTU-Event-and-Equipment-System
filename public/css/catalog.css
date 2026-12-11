@@ -246,6 +246,7 @@
     color: var(--blue-800);
     box-shadow: 0 5px 14px rgb(12 48 90 / 12%);
 }
+.approved-badge.ongoing { color: #126746; background: #e2f7ee; }
 
 .event-date-badge {
     position: absolute;
@@ -687,11 +688,128 @@
     color: #25364e;
 }
 
+.request-schedule-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.request-schedule-heading > div {
+    display: grid;
+    gap: 3px;
+}
+
+.request-schedule-heading strong {
+    color: #2b4562;
+    font-size: 13px;
+}
+
+.request-schedule-heading small {
+    color: #78889d;
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.request-schedule-heading-icon {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    color: #2464a7;
+    background: #e4effc;
+}
+
+.request-schedule-heading-icon svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 .request-schedule-panel ul {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     margin: 8px 0 0;
-    padding-left: 20px;
+    padding: 0;
+    list-style: none;
+}
+
+.venue-schedule-item {
+    display: grid;
+    grid-template-columns: minmax(120px, .7fr) minmax(0, 1.3fr);
+    gap: 4px 12px;
+    padding: 10px 12px;
+    border: 1px solid #dce7f3;
+    border-left: 3px solid #e6a43b;
+    border-radius: 9px;
+    background: #fff;
+}
+
+.venue-schedule-item.is-approved {
+    border-left-color: #35a66b;
+}
+
+.venue-schedule-time {
+    grid-row: span 2;
+    align-self: center;
+    color: #405974;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.venue-schedule-item strong {
+    overflow-wrap: anywhere;
+    color: #25364e;
+    font-size: 12px;
+}
+
+.venue-schedule-item small {
+    color: #71829e;
+    font-size: 10px;
+}
+
+.venue-schedule-empty {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid #cfe7d8;
+    border-radius: 9px;
+    background: linear-gradient(110deg, #f1fbf4, #fff 82%);
+}
+
+.venue-schedule-empty-icon {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: #fff;
+    background: #36a66b;
+    font-size: 16px;
+    font-weight: 800;
+}
+
+.venue-schedule-empty-copy {
+    display: grid;
+    gap: 3px;
+}
+
+.venue-schedule-empty-copy strong {
+    color: #286444;
+    font-size: 12px;
+}
+
+.venue-schedule-empty-copy small {
+    color: #71829e;
+    font-size: 10px;
+    line-height: 1.4;
 }
 
 .request-error-summary {
@@ -700,6 +818,21 @@
     border-radius: 10px;
     background: #fff5f4;
     color: #8d1d16;
+}
+
+.participant-minimum-hint {
+    color: #77869a;
+    font-size: 10px;
+}
+
+@media (max-width: 560px) {
+    .venue-schedule-item {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .venue-schedule-time {
+        grid-row: auto;
+    }
 }
 
 .request-error-summary ul {

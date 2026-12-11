@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\AccountRegistrationToken;
 use App\Models\User;
+use App\Support\SystemSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
 class RegistrationController extends Controller
@@ -38,11 +38,11 @@ class RegistrationController extends Controller
         return response()->json(['message' => 'ID verified. You can now set your password.']);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, SystemSettings $systemSettings): RedirectResponse
     {
         $validated = $request->validate([
             'employee_id' => ['required', 'string', 'max:255'],
-            'password' => ['required', 'string', 'confirmed', Password::min(8)->mixedCase()->numbers()->symbols()],
+            'password' => ['required', 'string', 'confirmed', $systemSettings->passwordRule()],
         ]);
 
         $eligibilityError = DB::transaction(function () use ($validated): ?string {
@@ -79,7 +79,7 @@ class RegistrationController extends Controller
             ->with('status', 'Account setup is complete. You can now sign in with your Account ID and password.');
     }
 
-    public function verify(Request $request, User $user, string $token): View|RedirectResponse
+    public function verify(Request $request, User $user, string $token, SystemSettings $systemSettings): View|RedirectResponse
     {
         if ($this->pendingRegistration($user, $token) === null) {
             return redirect()->route('login')
@@ -93,7 +93,7 @@ class RegistrationController extends Controller
         }
 
         $validated = $request->validate([
-            'password' => ['required', 'string', 'confirmed', Password::min(8)->mixedCase()->numbers()->symbols()],
+            'password' => ['required', 'string', 'confirmed', $systemSettings->passwordRule()],
         ]);
 
         $activated = DB::transaction(function () use ($user, $token, $validated): bool {

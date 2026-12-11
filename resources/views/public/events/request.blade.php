@@ -56,9 +56,12 @@
                     @error('venue')<p class="catalog-error">{{ $message }}</p>@enderror
                     @error('other_venue')<p class="catalog-error">{{ $message }}</p>@enderror
                 </div>
-                <div class="filter-field"><label for="expected_participants">Expected Number of Participants *</label><input id="expected_participants" name="expected_participants" type="number" min="1" max="100000" value="{{ old('expected_participants') }}" required>@error('expected_participants')<p class="catalog-error">{{ $message }}</p>@enderror</div>
+                <div class="filter-field"><label for="expected_participants">Expected Number of Participants *</label><input id="expected_participants" name="expected_participants" type="number" min="100" max="100000" value="{{ old('expected_participants') }}" required><small class="participant-minimum-hint">Minimum 100 participants.</small>@error('expected_participants')<p class="catalog-error">{{ $message }}</p>@enderror</div>
                 <div class="request-schedule-panel" data-schedule-panel hidden>
-                    <strong>Venue schedule for this date</strong>
+                    <div class="request-schedule-heading">
+                        <span class="request-schedule-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                        <div><strong>Venue schedule for this date</strong><small>Review existing requests and approved bookings before submitting.</small></div>
+                    </div>
                     <ul data-schedule-list></ul>
                 </div>
             </section>

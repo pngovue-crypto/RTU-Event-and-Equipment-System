@@ -83,7 +83,7 @@
                             @else
                                 <div class="event-image-placeholder" aria-hidden="true"><span>{{ strtoupper(substr($event->title, 0, 1)) }}</span></div>
                             @endif
-                            <span class="approved-badge">MISO Approved</span>
+                            <span class="approved-badge {{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : '' }}">{{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'Ongoing now' : 'MISO Approved' }}</span>
                             <span class="event-date-badge"><strong>{{ $event->starts_at->format('d') }}</strong><small>{{ $event->starts_at->format('M') }}</small></span>
                         </div>
                         <div class="public-event-content">

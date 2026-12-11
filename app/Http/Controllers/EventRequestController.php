@@ -10,6 +10,7 @@ use App\Notifications\EventRequestSubmittedNotification;
 use App\Support\AccountActivityLogger;
 use App\Support\EventRequestCategories;
 use App\Support\EventRequestVenues;
+use App\Support\SystemSettings;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use RuntimeException;
@@ -39,12 +41,12 @@ class EventRequestController extends Controller
                 ->where('available_quantity', '>', 0)
                 ->orderBy('name')
                 ->get(),
-            'eventCategories' => EventRequestCategories::ALL,
+            'eventCategories' => EventRequestCategories::options(),
             'pendingRequestCount' => request()->user()->eventRequests()->where('status', 'pending')->count(),
         ]);
     }
 
-    public function store(Request $request, AccountActivityLogger $activityLogger): RedirectResponse
+    public function store(Request $request, AccountActivityLogger $activityLogger, SystemSettings $systemSettings): RedirectResponse
     {
         $validated = $request->validate($this->eventRequestRules());
         $user = $request->user();
@@ -60,6 +62,7 @@ class EventRequestController extends Controller
                 'end_time' => 'The end time must be later than the start time on the selected date.',
             ]);
         }
+        $this->validateBookingWindow($startsAt, $endsAt, $systemSettings);
 
         $category = $validated['category'] === 'Other'
             ? trim($validated['other_category'])
@@ -168,24 +171,7 @@ class EventRequestController extends Controller
                     $eventRequest,
                 );
 
-                $staffUsers = User::query()
-                    ->where(function (Builder $query): void {
-                        $query->whereHas('assignedRole', fn (Builder $roleQuery) => $roleQuery->where('slug', 'staff'))
-                            ->orWhere('role', 'staff');
-                    })
-                    ->where('status', 'active')
-                    ->where('account_status', 'active')
-                    ->get();
-
-                foreach ($staffUsers as $staffUser) {
-                    $staffUser->notify(new EventRequestSubmittedNotification(
-                        $eventRequest->id,
-                        $eventRequest->title,
-                        $eventRequest->department,
-                        $eventRequest->venue,
-                        $lockedUser->name,
-                    ));
-                }
+                $this->notifyMisoStaffOfSubmission($eventRequest, $lockedUser->name);
 
                 return $eventRequest;
             });
@@ -210,10 +196,14 @@ class EventRequestController extends Controller
         return redirect()->route('events.index')->with('status', $statusMessage);
     }
 
-    public function update(Request $request, EventRequest $eventRequest, AccountActivityLogger $activityLogger): RedirectResponse
+    public function update(Request $request, EventRequest $eventRequest, AccountActivityLogger $activityLogger, SystemSettings $systemSettings): RedirectResponse
     {
         abort_unless((int) $eventRequest->user_id === (int) $request->user()->id, 404);
-        abort_if($eventRequest->status !== 'pending', 422, 'Only pending event requests can be edited.');
+        abort_unless(
+            in_array($eventRequest->status, ['pending', 'rejected'], true),
+            422,
+            'Only pending or rejected event requests can be edited.',
+        );
 
         $validated = $request->validate($this->eventRequestRules(true));
         $startsAt = Carbon::parse($validated['event_date'].' '.$validated['start_time']);
@@ -230,6 +220,7 @@ class EventRequestController extends Controller
                 'end_time' => 'The end time must be later than the start time on the selected date.',
             ]);
         }
+        $this->validateBookingWindow($startsAt, $endsAt, $systemSettings);
 
         $user = $request->user();
         if (blank($user->department)) {
@@ -246,12 +237,25 @@ class EventRequestController extends Controller
             : trim($validated['venue']);
         $storedFiles = [];
         $previousFiles = $eventRequest->supporting_files ?? [];
+        $wasRejected = false;
 
         try {
-            $eventRequest = DB::transaction(function () use ($validated, $category, $venue, $startsAt, $endsAt, $request, $user, $eventRequest, $activityLogger, &$storedFiles): EventRequest {
+            $eventRequest = DB::transaction(function () use ($validated, $category, $venue, $startsAt, $endsAt, $request, $user, $eventRequest, $activityLogger, &$storedFiles, &$wasRejected): EventRequest {
+                $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
                 $lockedRequest = EventRequest::query()->whereKey($eventRequest->id)->lockForUpdate()->firstOrFail();
-                abort_unless((int) $lockedRequest->user_id === (int) $user->id, 404);
-                abort_if($lockedRequest->status !== 'pending', 422, 'Only pending event requests can be edited.');
+                abort_unless((int) $lockedRequest->user_id === (int) $lockedUser->id, 404);
+                $wasRejected = $lockedRequest->status === 'rejected';
+                abort_unless(
+                    in_array($lockedRequest->status, ['pending', 'rejected'], true),
+                    422,
+                    'Only pending or rejected event requests can be edited.',
+                );
+
+                if ($wasRejected && $lockedUser->eventRequests()->where('status', 'pending')->count() >= 5) {
+                    throw ValidationException::withMessages([
+                        'event' => 'You already have five pending event requests. Wait until MISO approves or rejects at least one before submitting another.',
+                    ]);
+                }
 
                 EventRequest::query()
                     ->where('id', '!=', $lockedRequest->id)
@@ -318,7 +322,7 @@ class EventRequestController extends Controller
                     'title' => $validated['title'],
                     'description' => $validated['description'],
                     'category' => $category,
-                    'department' => $user->department,
+                    'department' => $lockedUser->department,
                     'venue' => $venue,
                     'starts_at' => $startsAt,
                     'ends_at' => $endsAt,
@@ -328,14 +332,24 @@ class EventRequestController extends Controller
                         ? trim($validated['requester_remarks'])
                         : null,
                     'supporting_files' => $storedFiles !== [] ? $storedFiles : $lockedRequest->supporting_files,
+                    'status' => 'pending',
+                    'remarks' => null,
+                    'processed_by' => null,
+                    'processed_at' => null,
                 ]);
                 $activityLogger->record(
                     $request,
-                    $user,
-                    'Event Request Updated',
-                    "Updated event request: {$lockedRequest->title}.",
+                    $lockedUser,
+                    $wasRejected ? 'Rejected Event Request Resubmitted' : 'Event Request Updated',
+                    $wasRejected
+                        ? "Resubmitted rejected event request: {$lockedRequest->title}."
+                        : "Updated event request: {$lockedRequest->title}.",
                     $lockedRequest,
                 );
+
+                if ($wasRejected) {
+                    $this->notifyMisoStaffOfSubmission($lockedRequest, $lockedUser->name);
+                }
 
                 return $lockedRequest;
             });
@@ -347,6 +361,10 @@ class EventRequestController extends Controller
             }
 
             throw $exception;
+        }
+
+        if ($wasRejected) {
+            Cache::forget('event-request-reminder:'.$user->id.':'.$eventRequest->id);
         }
 
         if ($storedFiles !== [] && $previousFiles !== []) {
@@ -361,7 +379,43 @@ class EventRequestController extends Controller
 
         return redirect()->route('department.approved-events', [
             'date' => $eventRequest->starts_at->toDateString(),
-        ])->with('status', 'Your event request was updated successfully and remains pending MISO approval.');
+        ])->with(
+            'status',
+            $wasRejected
+                ? 'Your revised event request was resubmitted successfully and is pending MISO approval.'
+                : 'Your event request was updated successfully and remains pending MISO approval.',
+        );
+    }
+
+    public function cancel(
+        Request $request,
+        EventRequest $eventRequest,
+        AccountActivityLogger $activityLogger,
+        SystemSettings $systemSettings,
+    ): RedirectResponse {
+        DB::transaction(function () use ($request, $eventRequest, $activityLogger, $systemSettings): void {
+            $lockedRequest = EventRequest::query()->whereKey($eventRequest->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless((int) $lockedRequest->user_id === (int) $request->user()->getKey(), 404);
+            abort_unless($lockedRequest->status === 'pending', 422, 'Only pending event requests can be cancelled.');
+
+            $cutoffHours = (int) $systemSettings->get('events.cancellation_cutoff_hours', 24);
+            if (now()->greaterThan($lockedRequest->starts_at->copy()->subHours($cutoffHours))) {
+                throw ValidationException::withMessages([
+                    'event' => "Event requests can only be cancelled at least {$cutoffHours} hour(s) before the scheduled start.",
+                ]);
+            }
+
+            $lockedRequest->update(['status' => 'cancelled']);
+            $activityLogger->record(
+                $request,
+                $request->user(),
+                'Event Request Cancelled',
+                'Cancelled event request EVT-'.str_pad((string) $lockedRequest->id, 3, '0', STR_PAD_LEFT).'.',
+                $lockedRequest,
+            );
+        });
+
+        return back()->with('status', 'Your pending event request was cancelled.');
     }
 
     public function remindStaff(Request $request, EventRequest $eventRequest): RedirectResponse
@@ -524,8 +578,9 @@ class EventRequestController extends Controller
             ->where('starts_at', '<', $dayEnd)
             ->where('ends_at', '>', $dayStart)
             ->orderBy('starts_at')
-            ->get(['department', 'starts_at', 'ends_at', 'status'])
+            ->get(['title', 'department', 'starts_at', 'ends_at', 'status'])
             ->map(fn (EventRequest $event): array => [
+                'title' => $event->title,
                 'department' => $event->department,
                 'starts_at' => $event->starts_at->format('g:i A'),
                 'ends_at' => $event->ends_at->format('g:i A'),
@@ -541,6 +596,7 @@ class EventRequestController extends Controller
             ->orderBy('starts_at')
             ->get(['organizing_department', 'starts_at', 'ends_at', 'title'])
             ->map(fn (Event $event): array => [
+                'title' => $event->title,
                 'department' => $event->organizing_department,
                 'starts_at' => $event->starts_at->format('g:i A'),
                 'ends_at' => $event->ends_at->format('g:i A'),
@@ -554,6 +610,28 @@ class EventRequestController extends Controller
         ]);
     }
 
+    private function notifyMisoStaffOfSubmission(EventRequest $eventRequest, string $requesterName): void
+    {
+        $staffUsers = User::query()
+            ->where(function (Builder $query): void {
+                $query->whereHas('assignedRole', fn (Builder $roleQuery) => $roleQuery->where('slug', 'staff'))
+                    ->orWhere('role', 'staff');
+            })
+            ->where('status', 'active')
+            ->where('account_status', 'active')
+            ->get();
+
+        foreach ($staffUsers as $staffUser) {
+            $staffUser->notify(new EventRequestSubmittedNotification(
+                $eventRequest->id,
+                $eventRequest->title,
+                $eventRequest->department,
+                $eventRequest->venue,
+                $requesterName,
+            ));
+        }
+    }
+
     /**
      * @return array<string, list<string>>
      */
@@ -562,14 +640,14 @@ class EventRequestController extends Controller
         return [
             'title' => ['required', 'string', 'max:150'],
             'description' => ['required', 'string', 'min:20', 'max:2000'],
-            'category' => ['required', 'string', 'max:100'],
+            'category' => ['required', Rule::in(EventRequestCategories::options())],
             'other_category' => ['nullable', 'required_if:category,Other', 'string', 'max:100'],
             'venue' => ['required', 'string', 'max:150'],
             'other_venue' => ['nullable', 'required_if:venue,__other', 'string', 'max:150'],
             'event_date' => ['required', 'date_format:Y-m-d'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i'],
-            'expected_participants' => ['required', 'integer', 'min:1', 'max:100000'],
+            'expected_participants' => ['required', 'integer', 'min:100', 'max:100000'],
             'equipment' => ['nullable', 'array', 'max:20'],
             'equipment.*' => ['integer', 'distinct', 'exists:equipment,id'],
             'supporting_files' => $isEdit
@@ -578,6 +656,24 @@ class EventRequestController extends Controller
             'supporting_files.*' => ['file', 'mimes:pdf,doc,docx', 'extensions:pdf,doc,docx', 'max:10240'],
             'requester_remarks' => ['nullable', 'string', 'max:2000'],
         ];
+    }
+
+    private function validateBookingWindow(Carbon $startsAt, Carbon $endsAt, SystemSettings $settings): void
+    {
+        $minimumAdvanceDays = (int) $settings->get('events.minimum_advance_booking_days', 0);
+        $maximumDurationDays = (int) $settings->get('events.maximum_booking_duration_days', 30);
+
+        if ($startsAt->lt(now()->startOfDay()->addDays($minimumAdvanceDays))) {
+            throw ValidationException::withMessages([
+                'event_date' => "Event requests must be submitted at least {$minimumAdvanceDays} day(s) in advance.",
+            ]);
+        }
+
+        if ($endsAt->greaterThan($startsAt->copy()->addDays($maximumDurationDays))) {
+            throw ValidationException::withMessages([
+                'end_time' => "An event cannot be scheduled for longer than {$maximumDurationDays} day(s).",
+            ]);
+        }
     }
 
     /**

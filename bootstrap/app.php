@@ -1,5 +1,9 @@
 <?php
 
+use App\Console\Commands\CreateSystemBackup;
+use App\Console\Commands\ExpireUncollectedEquipmentReservations;
+use App\Http\Middleware\ApplySystemRuntimeSettings;
+use App\Http\Middleware\EnforceSystemMaintenance;
 use App\Http\Middleware\PermissionMiddleware;
 use App\Http\Middleware\RequirePasswordChange;
 use App\Http\Middleware\RoleMiddleware;
@@ -14,8 +18,11 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withCommands([ExpireUncollectedEquipmentReservations::class, CreateSystemBackup::class])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies('*');
+        $middleware->web(prepend: [ApplySystemRuntimeSettings::class]);
+        $middleware->appendToGroup('web', EnforceSystemMaintenance::class);
         $middleware->redirectUsersTo(function (Request $request): string {
             $user = $request->user();
 

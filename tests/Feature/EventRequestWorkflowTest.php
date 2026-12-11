@@ -3,13 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Equipment;
+use App\Models\Event;
 use App\Models\EventRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\EventAnnouncementNotification;
 use App\Notifications\EventRequestDecisionNotification;
 use App\Notifications\EventRequestSubmittedNotification;
+use App\Support\SystemSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -46,6 +50,34 @@ class EventRequestWorkflowTest extends TestCase
         Notification::assertSentTo($staff, EventRequestSubmittedNotification::class);
     }
 
+    public function test_admin_event_categories_and_advance_booking_limit_are_applied_to_department_requests(): void
+    {
+        $this->seed();
+        Storage::fake('local');
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $admin = $this->makeUser('admin', 'Taylor Administrator', 'MISO');
+        app(SystemSettings::class)->update([
+            'events' => [
+                'categories' => ['Workshop'],
+                'minimum_advance_booking_days' => 5,
+            ],
+        ], $admin);
+
+        $this->actingAs($departmentUser)
+            ->get(route('department.approved-events'))
+            ->assertOk()
+            ->assertSee('Workshop')
+            ->assertDontSee('value="Academic"', false);
+
+        $this->post(route('event.request.store'), $this->requestData(['category' => 'Academic']))
+            ->assertSessionHasErrors(['category']);
+
+        $this->post(route('event.request.store'), $this->requestData(['category' => 'Workshop']))
+            ->assertSessionHasErrors(['event_date']);
+
+        $this->assertDatabaseCount('event_requests', 0);
+    }
+
     public function test_department_approved_events_page_has_a_request_modal_and_handles_an_empty_equipment_catalog(): void
     {
         $this->seed();
@@ -65,7 +97,7 @@ class EventRequestWorkflowTest extends TestCase
             ->assertSee('name="supporting_files[]"', false)
             ->assertSee('multiple data-supporting-files required', false)
             ->assertSee('Profile Settings')
-            ->assertSee('href="'.route('password.change').'"', false)
+            ->assertSee('href="'.route('profile.settings').'"', false)
             ->assertSee('Auditorium')
             ->assertSee('Gymnasium')
             ->assertSee('AVR (Audio-Visual Room)')
@@ -87,6 +119,87 @@ class EventRequestWorkflowTest extends TestCase
             ->assertSee('Edit Request')
             ->assertSee('data-request-id="'.$eventRequest->id.'"', false)
             ->assertSee('data-request-submit-label', false);
+    }
+
+    public function test_department_user_can_edit_and_resubmit_a_rejected_request_from_its_schedule_card(): void
+    {
+        $this->seed();
+        Notification::fake();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $eventRequest = $this->createEventRequest($departmentUser, [
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+            'remarks' => 'Choose another venue.',
+        ]);
+        $selectedDate = $eventRequest->starts_at->toDateString();
+
+        $this->actingAs($departmentUser)
+            ->get(route('department.approved-events', ['date' => $selectedDate]))
+            ->assertOk()
+            ->assertSee('Rejected')
+            ->assertSee('status-rejected', false)
+            ->assertSee('has-rejected', false)
+            ->assertSee('data-request-status="rejected"', false)
+            ->assertSee('MISO note:')
+            ->assertSee('Choose another venue.')
+            ->assertSee('Edit &amp; Resubmit', false)
+            ->assertSee('class="badge rejected"', false)
+            ->assertDontSee('Remind MISO');
+
+        $newSchedule = now()->addDays(6)->startOfHour();
+        $this->put(route('department.event-requests.update', $eventRequest), $this->requestData([
+            'title' => 'Revised Forum Request',
+            'event_date' => $newSchedule->toDateString(),
+            'start_time' => $newSchedule->format('H:i'),
+            'end_time' => $newSchedule->copy()->addHour()->format('H:i'),
+            'expected_participants' => 120,
+            'supporting_files' => [],
+        ]))
+            ->assertRedirect(route('department.approved-events', ['date' => $newSchedule->toDateString()]))
+            ->assertSessionHas('status', 'Your revised event request was resubmitted successfully and is pending MISO approval.');
+
+        $updatedRequest = $eventRequest->fresh();
+        $this->assertSame('Revised Forum Request', $updatedRequest->title);
+        $this->assertSame('pending', $updatedRequest->status);
+        $this->assertNull($updatedRequest->remarks);
+        $this->assertNull($updatedRequest->processed_by);
+        $this->assertNull($updatedRequest->processed_at);
+        Notification::assertSentTo(
+            $staff,
+            EventRequestSubmittedNotification::class,
+            fn (EventRequestSubmittedNotification $notification): bool => $notification->requestId === $eventRequest->id
+                && ! $notification->isReminder,
+        );
+    }
+
+    public function test_resubmitting_a_rejected_request_respects_the_pending_request_limit(): void
+    {
+        $this->seed();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        foreach (range(1, 5) as $index) {
+            $this->createEventRequest($departmentUser, [
+                'title' => "Pending Request {$index}",
+                'status' => 'pending',
+            ]);
+        }
+        $rejectedRequest = $this->createEventRequest($departmentUser, ['status' => 'rejected']);
+        $newSchedule = now()->addDays(6)->startOfHour();
+
+        $this->actingAs($departmentUser)
+            ->put(route('department.event-requests.update', $rejectedRequest), $this->requestData([
+                'event_date' => $newSchedule->toDateString(),
+                'start_time' => $newSchedule->format('H:i'),
+                'end_time' => $newSchedule->copy()->addHour()->format('H:i'),
+                'expected_participants' => 120,
+                'supporting_files' => [],
+            ]))
+            ->assertSessionHasErrors([
+                'event' => 'You already have five pending event requests. Wait until MISO approves or rejects at least one before submitting another.',
+            ]);
+
+        $this->assertSame('rejected', $rejectedRequest->fresh()->status);
     }
 
     public function test_department_user_can_remind_staff_about_the_same_pending_request_without_creating_a_duplicate(): void
@@ -295,12 +408,28 @@ class EventRequestWorkflowTest extends TestCase
 
         $this->actingAs($departmentUser)
             ->post(route('event.request.store'), $this->requestData([
-                'expected_participants' => 80,
+                'expected_participants' => 100,
                 'supporting_files' => [
                     UploadedFile::fake()->create('malicious.exe', 10, 'application/octet-stream'),
                 ],
             ]))
             ->assertSessionHasErrors('supporting_files.0');
+
+        $this->assertDatabaseCount('event_requests', 0);
+    }
+
+    public function test_department_event_request_rejects_fewer_than_one_hundred_participants(): void
+    {
+        $this->seed();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+
+        $this->actingAs($departmentUser)
+            ->post(route('event.request.store'), $this->requestData([
+                'expected_participants' => 99,
+            ]))
+            ->assertSessionHasErrors([
+                'expected_participants' => 'The expected participants field must be at least 100.',
+            ]);
 
         $this->assertDatabaseCount('event_requests', 0);
     }
@@ -360,7 +489,7 @@ class EventRequestWorkflowTest extends TestCase
         Storage::fake('local');
         $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
         $otherDepartmentUser = $this->makeUser('department_user', 'Taylor Dean', 'Engineering');
-        $startsAt = now()->addDays(3)->startOfHour();
+        $startsAt = now()->addDays(3)->setTime(10, 0);
         $this->createEventRequest($otherDepartmentUser, [
             'venue' => 'University Auditorium',
             'starts_at' => $startsAt,
@@ -384,6 +513,60 @@ class EventRequestWorkflowTest extends TestCase
         $this->assertSame(1, $departmentUser->eventRequests()->where('status', 'pending')->count());
     }
 
+    public function test_first_staff_approval_wins_and_later_staff_receives_a_conflict_toast(): void
+    {
+        $this->seed();
+        Notification::fake();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $firstStaff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $secondStaff = $this->makeUser('staff', 'Casey Staff', 'MISO');
+        $eventRequest = $this->createEventRequest($departmentUser);
+
+        $this->actingAs($firstStaff)
+            ->post(route('staff.events.approve', $eventRequest))
+            ->assertRedirect()
+            ->assertSessionHas('toast', 'Event request approved. A confirmation email was sent to the requester.');
+
+        $this->actingAs($secondStaff)
+            ->post(route('staff.events.approve', $eventRequest))
+            ->assertRedirect()
+            ->assertSessionHas('toast', 'This event request has already been approved. Refresh the list to see the latest status.');
+
+        $this->assertDatabaseHas('event_requests', [
+            'id' => $eventRequest->id,
+            'status' => 'approved',
+            'processed_by' => $firstStaff->id,
+        ]);
+        $this->assertSame(1, Event::query()->where('event_request_id', $eventRequest->id)->count());
+    }
+
+    public function test_first_staff_rejection_cannot_be_overwritten_by_a_later_approval(): void
+    {
+        $this->seed();
+        Notification::fake();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $firstStaff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $secondStaff = $this->makeUser('staff', 'Casey Staff', 'MISO');
+        $eventRequest = $this->createEventRequest($departmentUser);
+
+        $this->actingAs($firstStaff)
+            ->post(route('staff.events.reject', $eventRequest), ['reason' => 'Schedule conflict'])
+            ->assertRedirect()
+            ->assertSessionHas('toast', 'Event request rejected and the requester was emailed the reason.');
+
+        $this->actingAs($secondStaff)
+            ->post(route('staff.events.approve', $eventRequest))
+            ->assertRedirect()
+            ->assertSessionHas('toast', 'This event request has already been rejected. Refresh the list to see the latest status.');
+
+        $this->assertDatabaseHas('event_requests', [
+            'id' => $eventRequest->id,
+            'status' => 'rejected',
+            'processed_by' => $firstStaff->id,
+        ]);
+        $this->assertSame(0, Event::query()->where('event_request_id', $eventRequest->id)->count());
+    }
+
     public function test_staff_approval_publishes_event_and_emails_requester(): void
     {
         $this->seed();
@@ -395,7 +578,7 @@ class EventRequestWorkflowTest extends TestCase
         $this->actingAs($staff)
             ->post(route('staff.events.approve', $eventRequest), ['remarks' => 'Approved'])
             ->assertRedirect()
-            ->assertSessionHas('status');
+            ->assertSessionHas('toast', 'Event request approved. A confirmation email was sent to the requester.');
 
         $this->assertDatabaseHas('event_requests', [
             'id' => $eventRequest->id,
@@ -413,13 +596,97 @@ class EventRequestWorkflowTest extends TestCase
             EventRequestDecisionNotification::class,
             function (EventRequestDecisionNotification $notification, array $channels) use ($departmentUser, $eventRequest): bool {
                 $mail = $notification->toMail($departmentUser);
+                $html = $this->renderEmailHtml($mail);
+                $text = view($mail->view['text'], $mail->viewData)->render();
 
                 return $channels === ['database', 'mail']
                     && $mail->subject === 'Event request approved: '.$eventRequest->title
-                    && count($mail->introLines) === 3
-                    && str_contains($mail->introLines[0], 'approved by MISO');
+                    && str_contains($html, 'APPROVED')
+                    && str_contains($html, $eventRequest->title)
+                    && str_contains($html, 'approved university schedule')
+                    && str_contains($text, 'approved');
             },
         );
+    }
+
+    public function test_staff_event_history_only_shows_events_approved_by_the_signed_in_staff_member(): void
+    {
+        $this->seed();
+        $this->travelTo('2026-12-10 12:00:00');
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $newStaff = $this->makeUser('staff', 'New Staff Member', 'MISO');
+        $requester = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        Event::factory()->create([
+            'title' => 'Ongoing Staff Event',
+            'starts_at' => now()->subMinutes(30),
+            'ends_at' => now()->addMinutes(30),
+        ]);
+        $finishedRequest = $this->createEventRequest($requester, [
+            'title' => 'Finished Staff Event',
+            'starts_at' => now()->subHours(3),
+            'ends_at' => now()->subHours(2),
+            'status' => 'approved',
+            'processed_by' => $staff->id,
+            'processed_at' => now()->subHours(2),
+        ]);
+        Event::factory()->create([
+            'event_request_id' => $finishedRequest->id,
+            'title' => $finishedRequest->title,
+            'starts_at' => now()->subHours(3),
+            'ends_at' => now()->subHours(2),
+        ]);
+
+        $this->actingAs($staff)
+            ->get(route('staff.events'))
+            ->assertOk()
+            ->assertSee('Pending Requests')
+            ->assertSee('Approved Events')
+            ->assertSee('Ongoing Staff Event')
+            ->assertSee('Ongoing')
+            ->assertDontSee('Finished Staff Event');
+
+        $this->getJson(route('staff.events.history', ['search' => 'Finished Staff']))
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('data.0.title', 'Finished Staff Event');
+
+        $this->actingAs($newStaff)
+            ->getJson(route('staff.events.history'))
+            ->assertOk()
+            ->assertJsonPath('total', 0)
+            ->assertJsonCount(0, 'data');
+    }
+
+    public function test_staff_event_announcement_notifies_only_active_department_users(): void
+    {
+        $this->seed();
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $activeDepartmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $deactivatedDepartmentUser = $this->makeUser('department_user', 'Inactive Dean', 'CAS');
+        $deactivatedDepartmentUser->update(['account_status' => 'deactivated', 'status' => 'inactive']);
+        $event = Event::factory()->create([
+            'title' => 'University Research Forum',
+            'venue' => 'North Hall',
+        ]);
+        Notification::fake();
+
+        $this->actingAs($staff)
+            ->post(route('staff.events.notify-department-users', $event))
+            ->assertRedirect()
+            ->assertSessionHas('toast', 'System notification sent to 1 active department user; 1 email sent.');
+
+        Notification::assertSentTo(
+            $activeDepartmentUser,
+            EventAnnouncementNotification::class,
+            fn (EventAnnouncementNotification $notification, array $channels): bool => $channels === ['database', 'mail']
+                && $notification->toDatabase($activeDepartmentUser)['event_id'] === $event->id
+                && $notification->toMail($activeDepartmentUser)->subject === 'Upcoming university event: '.$event->title,
+        );
+        Notification::assertNotSentTo(
+            [$deactivatedDepartmentUser, $staff],
+            EventAnnouncementNotification::class,
+        );
+        Notification::assertCount(1);
     }
 
     public function test_staff_rejection_requires_reason_and_saves_other_reason(): void
@@ -450,11 +717,15 @@ class EventRequestWorkflowTest extends TestCase
             EventRequestDecisionNotification::class,
             function (EventRequestDecisionNotification $notification, array $channels): bool {
                 $mail = $notification->toMail((object) ['name' => 'Jordan Dean']);
+                $html = $this->renderEmailHtml($mail);
+                $text = view($mail->view['text'], $mail->viewData)->render();
 
                 return $channels === ['database', 'mail']
                     && $mail->subject === 'Event request update: Systems Week'
-                    && collect($mail->introLines)->contains(fn (string $line): bool => str_contains($line, 'not approved by MISO'))
-                    && collect($mail->introLines)->contains(fn (string $line): bool => str_contains($line, 'MISO remarks: Other: Please provide a revised venue plan.'));
+                    && str_contains($html, 'NOT APPROVED')
+                    && str_contains($html, 'MISO remarks:')
+                    && str_contains($html, 'Other: Please provide a revised venue plan.')
+                    && str_contains($text, 'Other: Please provide a revised venue plan.');
             },
         );
     }
@@ -462,6 +733,7 @@ class EventRequestWorkflowTest extends TestCase
     public function test_staff_report_is_limited_to_the_signed_in_staff_member_and_period(): void
     {
         $this->seed();
+        $this->travelTo('2026-12-08 15:00:00');
         $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
         $otherStaff = $this->makeUser('staff', 'Alex Staff', 'MISO');
         $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
@@ -480,6 +752,12 @@ class EventRequestWorkflowTest extends TestCase
             'processed_by' => $staff->id,
             'processed_at' => now()->subMinute(),
         ]);
+        $previousDayDecision = $this->createEventRequest($departmentUser, [
+            'title' => 'Previous Day Decision',
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now()->subDay(),
+        ]);
         $this->createEventRequest($departmentUser, [
             'title' => 'Other staff event',
             'status' => 'rejected',
@@ -492,16 +770,33 @@ class EventRequestWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('counts.approved', 1)
             ->assertJsonPath('counts.rejected', 1)
+            ->assertJsonPath('analytics.period.current_count', 4)
+            ->assertJsonPath('analytics.period.previous_count', 0)
+            ->assertJsonPath('analytics.decisions.approved', 1)
+            ->assertJsonPath('analytics.decisions.rejected', 1)
+            ->assertJsonPath('analytics.roles.0.label', 'Dean')
+            ->assertJsonPath('analytics.roles.0.count', 4)
             ->assertJsonPath('records.0.requester_id', $departmentUser->employee_id)
             ->assertJsonPath('records.0.requester_name', $departmentUser->name)
             ->assertJsonPath('records.0.requester_role', 'Dean')
+            ->assertJsonPath('records.0.processor_name', $staff->name)
+            ->assertJsonPath('records.0.processor_id', $staff->employee_id)
             ->assertJsonPath('records.0.event_type', 'Cultural')
             ->assertJsonPath('records.0.event_name', $ownDecision->title)
             ->assertJsonPath('records.0.status', 'Approved')
             ->assertJsonPath('records.0.event_date', $ownDecision->starts_at->format('M j, Y'))
             ->assertJsonPath('records.0.time_in', $ownDecision->starts_at->format('g:i A'))
             ->assertJsonPath('records.0.time_out', $ownDecision->ends_at->format('g:i A'))
+            ->assertJsonCount(2, 'records')
+            ->assertJsonMissing(['event_name' => $previousDayDecision->title])
             ->assertJsonPath('records.1.status', 'Rejected');
+
+        $this->getJson(route('staff.event-reports.data', ['period' => 'weekly']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 2)
+            ->assertJsonCount(3, 'records')
+            ->assertJsonPath('records.2.event_name', $previousDayDecision->title);
 
         $csv = $this->get(route('staff.event-reports.export', ['period' => 'daily']))
             ->assertDownload('miso-event-performance.csv')
@@ -512,6 +807,8 @@ class EventRequestWorkflowTest extends TestCase
             'Requester ID',
             'Requester Name',
             'Requester Role',
+            'MISO Staff Name',
+            'MISO Staff ID',
             'Event Type',
             'Event',
             'Status',
@@ -521,12 +818,34 @@ class EventRequestWorkflowTest extends TestCase
         ], $csvRows[0]);
         $this->assertSame($departmentUser->employee_id, $csvRows[1][0]);
         $this->assertSame('Dean', $csvRows[1][2]);
-        $this->assertSame('Cultural', $csvRows[1][3]);
-        $this->assertSame($ownDecision->title, $csvRows[1][4]);
-        $this->assertSame('Approved', $csvRows[1][5]);
-        $this->assertSame($ownDecision->starts_at->toDateString(), $csvRows[1][6]);
-        $this->assertSame($ownDecision->starts_at->format('H:i'), $csvRows[1][7]);
-        $this->assertSame($ownDecision->ends_at->format('H:i'), $csvRows[1][8]);
+        $this->assertSame($staff->name, $csvRows[1][3]);
+        $this->assertSame($staff->employee_id, $csvRows[1][4]);
+        $this->assertSame('Cultural', $csvRows[1][5]);
+        $this->assertSame($ownDecision->title, $csvRows[1][6]);
+        $this->assertSame('Approved', $csvRows[1][7]);
+        $this->assertSame($ownDecision->starts_at->toDateString(), $csvRows[1][8]);
+        $this->assertSame($ownDecision->starts_at->format('H:i'), $csvRows[1][9]);
+        $this->assertSame($ownDecision->ends_at->format('H:i'), $csvRows[1][10]);
+        $this->assertContains(['Requests received', '4'], $csvRows);
+        $this->assertContains(['Dean', '4'], $csvRows);
+        $this->assertContains(['Academic', '3'], $csvRows);
+        $this->assertContains(['Cultural', '1'], $csvRows);
+        $this->assertStringNotContainsString($previousDayDecision->title, $csv);
+
+        $this->travelTo('2026-12-09 12:00:00');
+        $this->getJson(route('staff.event-reports.data', ['period' => 'daily']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 0)
+            ->assertJsonPath('counts.rejected', 0)
+            ->assertJsonPath('analytics.period.current_count', 0)
+            ->assertJsonPath('analytics.period.previous_count', 4)
+            ->assertJsonCount(0, 'records');
+
+        $this->getJson(route('staff.event-reports.data', ['period' => 'weekly']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 2)
+            ->assertJsonCount(3, 'records');
     }
 
     public function test_admin_can_view_auditable_event_decisions_and_export_them(): void
@@ -553,6 +872,47 @@ class EventRequestWorkflowTest extends TestCase
         $csv = $this->get(route('admin.event-request-reports.export'))
             ->assertDownload('event-request-decisions.csv');
         $this->assertStringContainsString('Admin Audit Event', $csv->streamedContent());
+    }
+
+    public function test_staff_report_supports_monthly_and_yearly_decision_periods(): void
+    {
+        $this->seed();
+        $this->travelTo('2026-12-08 15:00:00');
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $this->createEventRequest($departmentUser, [
+            'title' => 'Current Month Event',
+            'status' => 'approved',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+        ]);
+        $previousMonthDecision = $this->createEventRequest($departmentUser, [
+            'title' => 'Previous Month Event',
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now()->subMonth(),
+        ]);
+        $previousYearDecision = $this->createEventRequest($departmentUser, [
+            'title' => 'Previous Year Event',
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now()->subYear(),
+        ]);
+
+        $this->actingAs($staff)
+            ->getJson(route('staff.event-reports.data', ['period' => 'monthly']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 0)
+            ->assertJsonCount(1, 'records');
+
+        $this->getJson(route('staff.event-reports.data', ['period' => 'yearly']))
+            ->assertOk()
+            ->assertJsonPath('counts.approved', 1)
+            ->assertJsonPath('counts.rejected', 1)
+            ->assertJsonCount(2, 'records')
+            ->assertJsonFragment(['event_name' => $previousMonthDecision->title])
+            ->assertJsonMissing(['event_name' => $previousYearDecision->title]);
     }
 
     public function test_department_activity_history_only_returns_the_signed_in_users_requests(): void
@@ -588,7 +948,8 @@ class EventRequestWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('Others')
             ->assertSee('data-event-start', false)
-            ->assertSee('data-event-end', false);
+            ->assertSee('data-event-end', false)
+            ->assertSee('min="100"', false);
 
         $this->getJson(route('event.request.availability', [
             'date' => $eventRequest->starts_at->toDateString(),
@@ -596,7 +957,7 @@ class EventRequestWorkflowTest extends TestCase
         ]))
             ->assertOk()
             ->assertJsonPath('schedule.0.department', 'ICS')
-            ->assertJsonMissingPath('schedule.0.title');
+            ->assertJsonPath('schedule.0.title', $eventRequest->title);
         $this->getJson(route('event.request.availability', [
             'date' => $eventRequest->starts_at->toDateString(),
             'venue' => $eventRequest->venue,
@@ -622,11 +983,50 @@ class EventRequestWorkflowTest extends TestCase
             ->assertSee('Supporting Documents')
             ->assertSee('Filter by requester role')
             ->assertSee('Filter by department')
+            ->assertSee('MISO Staff Details')
+            ->assertSee('<option value="daily" selected>Daily</option>', false)
+            ->assertSee('data-report-current-count', false)
+            ->assertSee('data-report-charts-toggle', false)
+            ->assertSee('data-report-charts', false)
+            ->assertSee('Confirm Event Approval')
+            ->assertSee('APPROVED')
+            ->assertSee('Print Report')
             ->assertDontSee('Optional approval note')
+            ->assertDontSee('No event requests yet.')
             ->assertSee('Search events by title, ID, requester, department, or venue')
             ->assertSee('<button class="button-primary" type="button" data-report-open', false)
             ->assertSee('Schedule conflict')
             ->assertSee('Other');
+    }
+
+    public function test_staff_event_queue_only_lists_pending_requests_and_shows_the_navigation_count(): void
+    {
+        $this->seed();
+        $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        $this->createEventRequest($departmentUser, ['title' => 'Pending Review Event']);
+        $this->createEventRequest($departmentUser, [
+            'title' => 'Already Approved Event',
+            'status' => 'approved',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+        ]);
+        $this->createEventRequest($departmentUser, [
+            'title' => 'Already Rejected Event',
+            'status' => 'rejected',
+            'processed_by' => $staff->id,
+            'processed_at' => now(),
+        ]);
+
+        $this->actingAs($staff)
+            ->get(route('staff.events'))
+            ->assertOk()
+            ->assertSee('Pending Review Event')
+            ->assertDontSee('Already Approved Event')
+            ->assertDontSee('Already Rejected Event')
+            ->assertSee('1 pending requests')
+            ->assertSee('<span class="badge pending">Pending</span>', false)
+            ->assertDontSee('alert-success', false);
     }
 
     public function test_staff_event_requests_can_be_searched_by_title_and_event_id(): void
@@ -666,6 +1066,7 @@ class EventRequestWorkflowTest extends TestCase
         $facultyMember->update(['user_type' => 'Faculty']);
         $otherDepartmentDean = $this->makeUser('department_user', 'Casey Dean', 'Engineering');
         $otherDepartmentDean->update(['user_type' => 'Dean']);
+        $this->makeUser('department_user', 'Riley Business', 'College of Business');
         $this->createEventRequest($dean, ['title' => 'ICS Dean Request']);
         $this->createEventRequest($facultyMember, ['title' => 'ICS Faculty Request']);
         $this->createEventRequest($otherDepartmentDean, ['title' => 'Engineering Dean Request']);
@@ -675,12 +1076,61 @@ class EventRequestWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('ICS Dean Request')
             ->assertDontSee('ICS Faculty Request')
-            ->assertDontSee('Engineering Dean Request');
+            ->assertDontSee('Engineering Dean Request')
+            ->assertSee('value="College of Business"', false);
 
         $this->get(route('staff.events', ['requester_role' => 'Faculty Member', 'department' => 'ICS']))
             ->assertOk()
             ->assertSee('ICS Faculty Request')
             ->assertDontSee('ICS Dean Request');
+    }
+
+    public function test_staff_approved_events_can_be_searched_and_filtered_by_department_type_and_venue(): void
+    {
+        $this->seed();
+        $staff = $this->makeUser('staff', 'Morgan Staff', 'MISO');
+        Event::factory()->create([
+            'title' => 'Searchable Research Forum',
+            'organizing_department' => 'College of Engineering',
+            'category' => 'Research',
+            'venue' => 'North Hall',
+        ]);
+        Event::factory()->create([
+            'title' => 'Searchable Research Forum Other Department',
+            'organizing_department' => 'College of Arts',
+            'category' => 'Research',
+            'venue' => 'North Hall',
+        ]);
+        Event::factory()->create([
+            'title' => 'Searchable Academic Forum',
+            'organizing_department' => 'College of Engineering',
+            'category' => 'Academic',
+            'venue' => 'North Hall',
+        ]);
+        Event::factory()->create([
+            'title' => 'Searchable Research Forum Other Venue',
+            'organizing_department' => 'College of Engineering',
+            'category' => 'Research',
+            'venue' => 'South Hall',
+        ]);
+
+        $this->actingAs($staff)
+            ->get(route('staff.events', [
+                'event_queue' => 'approved',
+                'approved_search' => 'Searchable',
+                'approved_department' => 'College of Engineering',
+                'approved_category' => 'Research',
+                'approved_venue' => 'North Hall',
+            ]))
+            ->assertOk()
+            ->assertSee('Searchable Research Forum')
+            ->assertDontSee('Searchable Research Forum Other Department')
+            ->assertDontSee('Searchable Academic Forum')
+            ->assertDontSee('Searchable Research Forum Other Venue')
+            ->assertSee('name="approved_department"', false)
+            ->assertSee('data-staff-event-queue-panel="approved"', false)
+            ->assertViewHas('selectedEventQueue', 'approved')
+            ->assertViewHas('approvedEvents', fn ($events): bool => $events->total() === 1);
     }
 
     public function test_staff_can_preview_docx_supporting_documents_inside_the_system(): void
@@ -769,6 +1219,20 @@ class EventRequestWorkflowTest extends TestCase
         ]);
     }
 
+    private function renderEmailHtml(MailMessage $mail): string
+    {
+        $htmlView = is_array($mail->view) ? $mail->view['html'] : $mail->view;
+        $message = new class
+        {
+            public function embed(string $path): string
+            {
+                return 'cid:rtu-logo';
+            }
+        };
+
+        return view((string) $htmlView, array_merge($mail->viewData, ['message' => $message]))->render();
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      */
@@ -784,7 +1248,7 @@ class EventRequestWorkflowTest extends TestCase
             'event_date' => $startsAt->toDateString(),
             'start_time' => $startsAt->format('H:i'),
             'end_time' => $startsAt->copy()->addHour()->format('H:i'),
-            'expected_participants' => 80,
+            'expected_participants' => 100,
             'supporting_files' => [
                 UploadedFile::fake()->create('supporting-letter.pdf', 32, 'application/pdf'),
             ],

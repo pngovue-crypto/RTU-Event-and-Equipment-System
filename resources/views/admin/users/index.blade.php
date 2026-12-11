@@ -4,13 +4,13 @@
 @php($isStaffList = $role === 'staff')
 <div class="page-heading management-heading">
     <div><p class="dashboard-eyebrow">ACCOUNT MANAGEMENT</p><h2>{{ $isStaffList ? 'MISO Staff Management' : ($role === 'department_user' ? 'Department Users Management' : $title) }}</h2><p>{{ $isStaffList ? 'Manage MISO staff access and contact details.' : ($role === 'department_user' ? 'Manage department user access and contact details.' : 'Manage administrator accounts and access.') }}</p></div>
-    @if($role !== 'admin')
-        <div class="management-actions management-heading-actions">
+    <div class="management-actions management-heading-actions">
+        @if($role !== 'admin')
             <button class="button-primary" type="button" data-open-account-modal><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Create Account</button>
             <button class="button-secondary" type="button" data-open-deactivated-modal>View Deactivated Accounts</button>
             <button class="button-secondary button-import-icon" type="button" data-open-import-modal aria-label="Import Legacy Accounts" title="Import Legacy Accounts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4M4 16v4h16v-4"/></svg></button>
-        </div>
-    @endif
+        @endif
+    </div>
 </div>
 <div class="management-toolbar management-search-toolbar">
     <form class="management-filters" method="GET" action="{{ url()->current() }}" data-live-search>
@@ -85,9 +85,9 @@
     <td class="actions" @if($isStaffList || $role === 'department_user')data-label="Actions"@endif>
         @if($role !== 'admin')<div class="account-action-buttons">@endif
         @if($isStaffList)
-            <button class="table-action table-action-icon" type="button" data-open-edit-modal data-edit-url="{{ route('admin.users.update', $user) }}" data-edit-employee-id="{{ $user->employee_id ?: $user->account_id }}" data-edit-first-name="{{ $user->first_name ?: explode(' ', trim($user->name))[0] }}" data-edit-middle-name="{{ $user->middle_name }}" data-edit-last-name="{{ $user->last_name ?: (\Illuminate\Support\Str::contains(trim($user->name), ' ') ? \Illuminate\Support\Str::after(trim($user->name), ' ') : '') }}" data-edit-email="{{ $user->email }}" data-edit-contact-number="{{ $user->contact_number }}" data-edit-account-status="{{ $user->account_status }}" aria-label="Edit {{ $user->name }}" title="Edit account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4 15.6 5 4.8 15.8 4 20Z"/></svg></button>
+            <button class="table-action table-action-icon" type="button" data-open-edit-modal data-edit-url="{{ route('admin.users.update', $user) }}" data-edit-employee-id="{{ $user->employee_id ?: $user->account_id }}" data-edit-first-name="{{ $user->first_name ?: explode(' ', trim($user->name))[0] }}" data-edit-middle-name="{{ $user->middle_name }}" data-edit-last-name="{{ $user->last_name ?: (\Illuminate\Support\Str::contains(trim($user->name), ' ') ? \Illuminate\Support\Str::after(trim($user->name), ' ') : '') }}" data-edit-contact-number="{{ $user->contact_number }}" data-edit-account-status="{{ $user->account_status }}" aria-label="Edit {{ $user->name }}" title="Edit account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4 15.6 5 4.8 15.8 4 20Z"/></svg></button>
         @elseif($role === 'department_user')
-            <button class="table-action table-action-icon" type="button" data-open-edit-modal data-edit-url="{{ route('admin.users.update', $user) }}" data-edit-employee-id="{{ $user->employee_id ?: $user->account_id }}" data-edit-first-name="{{ $user->first_name ?: explode(' ', trim($user->name))[0] }}" data-edit-middle-name="{{ $user->middle_name }}" data-edit-last-name="{{ $user->last_name ?: (\Illuminate\Support\Str::contains(trim($user->name), ' ') ? \Illuminate\Support\Str::after(trim($user->name), ' ') : '') }}" data-edit-email="{{ $user->email }}" data-edit-contact-number="{{ $user->contact_number }}" data-edit-account-status="{{ $user->account_status }}" data-edit-user-type="{{ $user->user_type === 'Dean' ? 'Dean' : (in_array($user->user_type, ['Faculty', 'Faculty Member'], true) ? 'Faculty Member' : '') }}" data-edit-department="{{ $user->department }}" aria-label="Edit {{ $user->name }}" title="Edit account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4 15.6 5 4.8 15.8 4 20Z"/></svg></button>
+            <button class="table-action table-action-icon" type="button" data-open-edit-modal data-edit-url="{{ route('admin.users.update', $user) }}" data-edit-employee-id="{{ $user->employee_id ?: $user->account_id }}" data-edit-first-name="{{ $user->first_name ?: explode(' ', trim($user->name))[0] }}" data-edit-middle-name="{{ $user->middle_name }}" data-edit-last-name="{{ $user->last_name ?: (\Illuminate\Support\Str::contains(trim($user->name), ' ') ? \Illuminate\Support\Str::after(trim($user->name), ' ') : '') }}" data-edit-contact-number="{{ $user->contact_number }}" data-edit-account-status="{{ $user->account_status }}" data-edit-user-type="{{ $user->user_type === 'Dean' ? 'Dean' : (in_array($user->user_type, ['Faculty', 'Faculty Member'], true) ? 'Faculty Member' : '') }}" data-edit-department="{{ $user->department }}" aria-label="Edit {{ $user->name }}" title="Edit account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4 15.6 5 4.8 15.8 4 20Z"/></svg></button>
         @else
             <a class="table-action table-action-icon" href="{{ route('admin.users.show', $user) }}" aria-label="Edit {{ $user->name }}" title="Edit account"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.2-.8L19 8.4 15.6 5 4.8 15.8 4 20Z"/></svg></a>
         @endif
@@ -211,7 +211,6 @@
                 <label>Middle Initial <span class="field-optional">Optional · one letter</span><input name="middle_name" maxlength="2" pattern="[A-Za-z]\.?" placeholder="N." data-middle-initial></label>
                 <label>Last Name <span class="required-mark">*</span><input name="last_name" autocomplete="family-name" required maxlength="100"></label>
                 <label>Contact Number <span class="field-optional">Optional · 11 digits starting with 09</span><input name="contact_number" type="tel" autocomplete="tel" maxlength="18" pattern="(?:09(?:[ -]?[0-9]){9}|\+63[ ]?9(?:[ -]?[0-9]){9})" placeholder="09XX XXX XXXX"></label>
-                <label class="account-field-wide">Gmail Address <span class="field-optional">Optional</span><input name="email" type="email" autocomplete="email" maxlength="255" placeholder="name@gmail.com"></label>
                 @if($role === 'department_user')
                     <label>Department User Role <span class="required-mark">*</span>
                         <select name="user_type" data-edit-department-user-type>

@@ -32,7 +32,7 @@ class EventController extends Controller
             ->when($validated['category'] ?? null, fn ($query, string $category) => $query->where('category', $category))
             ->when($validated['department'] ?? null, fn ($query, string $department) => $query->where('organizing_department', $department))
             ->when($validated['date'] ?? null, fn ($query, string $date) => $query->whereDate('starts_at', $date))
-            ->when(($validated['status'] ?? null) === 'upcoming', fn ($query) => $query->where('starts_at', '>=', now()))
+            ->when(($validated['status'] ?? null) === 'upcoming', fn ($query) => $query->where('ends_at', '>=', now()))
             ->when(($validated['status'] ?? null) === 'past', fn ($query) => $query->where('ends_at', '<', now()))
             ->when(($validated['sort'] ?? 'upcoming') === 'newest', fn ($query) => $query->latest())
             ->when(($validated['sort'] ?? 'upcoming') === 'upcoming', fn ($query) => $query->orderBy('starts_at'))

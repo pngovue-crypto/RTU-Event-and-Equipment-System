@@ -9,3 +9,6 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('accounts:mark-inactive')->everyFifteenMinutes()->withoutOverlapping(15);
+Schedule::command('equipment:expire-reservations')->everyMinute()->withoutOverlapping();
+Schedule::command('equipment:process-overdue-returns')->everyMinute()->withoutOverlapping();
+Schedule::command('app:create-system-backup --scheduled')->everyMinute()->withoutOverlapping(10);

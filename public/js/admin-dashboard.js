@@ -10,6 +10,8 @@
     const dataElement = document.querySelector('#dashboard-calendar-data');
     const initialEvents = dataElement ? JSON.parse(dataElement.textContent) : [];
     const eventsUrl = calendarWidget.dataset.eventsUrl;
+    const defaultView = calendarWidget.dataset.defaultView;
+    let calendarView = ['month', 'week', 'day'].includes(defaultView) ? defaultView : 'month';
     const errorMessage = modal.querySelector('[data-calendar-error]');
     const monthValue = calendarWidget.dataset.initialMonth;
     const monthParts = (monthValue || '').split('-').map(Number);
@@ -48,6 +50,20 @@
         return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     }
 
+    function calendarTitle() {
+        const selected = parseDate(selectedDate);
+        if (calendarView === 'day') {
+            return selected.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+        }
+        if (calendarView === 'week') {
+            const start = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - selected.getDay());
+            const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+            return `${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+        }
+
+        return monthTitle(visibleMonth);
+    }
+
     function calendarPanels() {
         return [...document.querySelectorAll('[data-calendar-grid]')].map((grid) => ({
             grid,
@@ -58,18 +74,37 @@
 
     function renderCalendar() {
         const today = dateKey(new Date());
+        calendarWidget.dataset.view = calendarView;
 
         for (const panel of calendarPanels()) {
-            panel.title.textContent = monthTitle(visibleMonth);
+            panel.title.textContent = calendarTitle();
             panel.grid.replaceChildren();
-            const firstDay = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1);
-            const gridStart = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1 - firstDay.getDay());
+            panel.grid.dataset.view = calendarView;
+            const weekdayLabels = panel.grid.previousElementSibling;
+            if (weekdayLabels?.classList.contains('calendar-weekdays')) {
+                weekdayLabels.hidden = calendarView === 'day';
+            }
+            const selected = parseDate(selectedDate);
+            let gridStart;
+            let dayCount;
+            if (calendarView === 'day') {
+                gridStart = selected;
+                dayCount = 1;
+            } else if (calendarView === 'week') {
+                gridStart = new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() - selected.getDay());
+                dayCount = 7;
+            } else {
+                const firstDay = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1);
+                gridStart = new Date(firstDay.getFullYear(), firstDay.getMonth(), 1 - firstDay.getDay());
+                dayCount = 42;
+            }
 
-            for (let index = 0; index < 42; index++) {
+            for (let index = 0; index < dayCount; index++) {
                 const date = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + index);
                 const key = dateKey(date);
                 const events = eventsByDate.get(key) || [];
-                const approvedCount = events.filter((event) => event.status === 'approved').length;
+                const approvedCount = events.filter((event) => event.status === 'approved' || event.status === 'ongoing').length;
+                const ongoingCount = events.filter((event) => event.status === 'ongoing').length;
                 const pendingCount = events.filter((event) => event.status === 'pending').length;
                 const day = document.createElement('button');
                 day.type = 'button';
@@ -77,11 +112,12 @@
                 day.textContent = String(date.getDate());
                 const eventSummary = [
                     approvedCount ? `${approvedCount} approved event${approvedCount === 1 ? '' : 's'}` : '',
+                    ongoingCount ? `${ongoingCount} ongoing` : '',
                     pendingCount ? `${pendingCount} pending request${pendingCount === 1 ? '' : 's'}` : '',
                 ].filter(Boolean).join(', ');
                 day.setAttribute('aria-label', `${date.toLocaleDateString(undefined, { dateStyle: 'full' })}${eventSummary ? `, ${eventSummary}` : ''}`);
 
-                if (date.getMonth() !== visibleMonth.getMonth()) {
+                if (calendarView === 'month' && date.getMonth() !== visibleMonth.getMonth()) {
                     day.classList.add('calendar-day-outside');
                 }
                 if (key === today) {
@@ -94,7 +130,7 @@
                     day.classList.add('calendar-day-has-events');
                     const indicators = document.createElement('span');
                     indicators.className = 'calendar-day-indicators';
-                    for (const status of ['approved', 'pending']) {
+                    for (const status of ['approved', 'ongoing', 'pending']) {
                         if (events.some((event) => event.status === status)) {
                             const dot = document.createElement('span');
                             dot.className = `calendar-day-dot calendar-dot-${status}`;
@@ -163,8 +199,12 @@
             venue.className = 'calendar-event-venue';
             venue.textContent = event.venue;
             const badge = document.createElement('span');
-            badge.className = `badge ${event.status === 'pending' ? 'pending' : 'approved'}`;
-            badge.textContent = event.status === 'pending' ? 'Pending Request' : 'Approved';
+            badge.className = `badge ${event.status}`;
+            badge.textContent = event.status === 'pending'
+                ? 'Pending Request'
+                : event.status === 'ongoing'
+                    ? 'Ongoing'
+                    : 'Approved';
             card.append(heading, time, venue, badge);
             list.append(card);
         }
@@ -210,9 +250,13 @@
         }
     }
 
-    function changeMonth(amount) {
-        visibleMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + amount, 1);
-        selectedDate = dateKey(visibleMonth);
+    function stepCalendar(amount) {
+        const selected = parseDate(selectedDate);
+        const nextDate = calendarView === 'month'
+            ? new Date(selected.getFullYear(), selected.getMonth() + amount, 1)
+            : new Date(selected.getFullYear(), selected.getMonth(), selected.getDate() + amount * (calendarView === 'week' ? 7 : 1));
+        selectedDate = dateKey(nextDate);
+        visibleMonth = new Date(nextDate.getFullYear(), nextDate.getMonth(), 1);
         loadMonthEvents();
     }
 
@@ -237,7 +281,7 @@
     }
 
     for (const button of document.querySelectorAll('[data-month-step]')) {
-        button.addEventListener('click', () => changeMonth(Number(button.dataset.monthStep)));
+        button.addEventListener('click', () => stepCalendar(Number(button.dataset.monthStep)));
     }
     document.querySelector('[data-calendar-open]')?.addEventListener('click', openModal);
     calendarWidget.addEventListener('click', (event) => {
@@ -275,4 +319,11 @@
     }
 
     renderCalendar();
+
+    if (document.querySelector('[data-default-dashboard-view]')?.dataset.defaultDashboardView === 'calendar') {
+        calendarWidget.scrollIntoView({
+            behavior: reducedMotion ? 'auto' : 'smooth',
+            block: 'start',
+        });
+    }
 })();

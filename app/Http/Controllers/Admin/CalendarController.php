@@ -17,11 +17,21 @@ class CalendarController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:150'],
+            'department' => ['nullable', 'string', 'max:150'],
+            'category' => ['nullable', 'string', 'max:150'],
+            'venue' => ['nullable', 'string', 'max:150'],
         ]);
         $now = now();
         $search = trim($validated['search'] ?? '');
+        $department = trim($validated['department'] ?? '');
+        $category = trim($validated['category'] ?? '');
+        $venue = trim($validated['venue'] ?? '');
 
         $eventsQuery = Event::publicApproved()
+            ->where('ends_at', '>=', $now)
+            ->when($department !== '', fn (Builder $query) => $query->where('organizing_department', $department))
+            ->when($category !== '', fn (Builder $query) => $query->where('category', $category))
+            ->when($venue !== '', fn (Builder $query) => $query->where('venue', $venue))
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('title', 'like', '%'.$search.'%')
@@ -42,8 +52,52 @@ class CalendarController extends Controller
                 ->whereBetween('starts_at', [$now, $now->copy()->addDays(7)])
                 ->count(),
         ];
+        $departments = Event::publicApproved()->whereNotNull('organizing_department')->distinct()->orderBy('organizing_department')->pluck('organizing_department');
+        $categories = Event::publicApproved()->distinct()->orderBy('category')->pluck('category');
+        $venues = Event::publicApproved()->distinct()->orderBy('venue')->pluck('venue');
 
-        return view('admin.approved-events', compact('events', 'eventStats', 'search'));
+        return view('admin.approved-events', compact('events', 'eventStats', 'search', 'department', 'category', 'venue', 'departments', 'categories', 'venues'));
+    }
+
+    public function eventHistory(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:150'],
+            'department' => ['nullable', 'string', 'max:150'],
+            'category' => ['nullable', 'string', 'max:150'],
+            'venue' => ['nullable', 'string', 'max:150'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $search = trim($validated['search'] ?? '');
+
+        $events = Event::publicApproved()
+            ->where('ends_at', '<', now())
+            ->when(filled($validated['department'] ?? null), fn (Builder $query) => $query->where('organizing_department', $validated['department']))
+            ->when(filled($validated['category'] ?? null), fn (Builder $query) => $query->where('category', $validated['category']))
+            ->when(filled($validated['venue'] ?? null), fn (Builder $query) => $query->where('venue', $validated['venue']))
+            ->when($search !== '', fn (Builder $query) => $query->where(function (Builder $query) use ($search): void {
+                $query->where('title', 'like', '%'.$search.'%')
+                    ->orWhere('organizing_department', 'like', '%'.$search.'%')
+                    ->orWhere('venue', 'like', '%'.$search.'%');
+            }))
+            ->orderByDesc('ends_at')
+            ->paginate(15);
+
+        return response()->json([
+            'data' => $events->getCollection()->map(fn (Event $event): array => [
+                'id' => $event->id,
+                'reference' => 'EVT-'.str_pad((string) $event->id, 4, '0', STR_PAD_LEFT),
+                'title' => $event->title,
+                'category' => $event->category,
+                'department' => $event->organizing_department,
+                'starts_at' => $event->starts_at->format('M j, Y g:i A'),
+                'ends_at' => $event->ends_at->format('M j, Y g:i A'),
+                'venue' => $event->venue,
+            ])->all(),
+            'current_page' => $events->currentPage(),
+            'last_page' => $events->lastPage(),
+            'total' => $events->total(),
+        ]);
     }
 
     public function index(Request $request): View
@@ -61,7 +115,7 @@ class CalendarController extends Controller
         foreach ($eventRecords as $event) {
             $eventsByDate[$event->starts_at->format('Y-m-d')][] = [
                 'title' => $event->title,
-                'status' => 'approved',
+                'status' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved',
                 'venue' => $event->venue,
                 'id' => $event->id,
             ];
@@ -91,8 +145,11 @@ class CalendarController extends Controller
             'title' => $event->title,
             'start' => $event->starts_at->toIso8601String(),
             'end' => $event->ends_at->toIso8601String(),
-            'color' => '#1761cf',
-            'extendedProps' => ['venue' => $event->venue, 'status' => 'approved'],
+            'color' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? '#16866a' : '#1761cf',
+            'extendedProps' => [
+                'venue' => $event->venue,
+                'status' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved',
+            ],
         ]);
 
         foreach ($requests as $requestRecord) {

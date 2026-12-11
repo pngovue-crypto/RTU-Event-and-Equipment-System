@@ -7,6 +7,7 @@ use App\Models\ActivityLog;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\StaffImportValues;
+use App\Support\SystemSettings;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -16,7 +17,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -163,13 +163,13 @@ class UserManagementController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse|JsonResponse
+    public function store(Request $request, SystemSettings $systemSettings): RedirectResponse|JsonResponse
     {
         $role = $request->input('role');
         abort_unless(in_array($role, ['staff', 'department_user'], true), 403);
 
         $request->merge(['email' => Str::lower(trim((string) $request->input('email')))]);
-        $validated = $this->validateUser($request, $role, true);
+        $validated = $this->validateUser($request, $role, true, $systemSettings);
         $roleRecord = Role::where('slug', $role)->firstOrFail();
 
         $user = DB::transaction(function () use ($validated, $role, $roleRecord, $request) {
@@ -239,7 +239,7 @@ class UserManagementController extends Controller
             ->with('status', "Account {$user->account_id} created.");
     }
 
-    public function update(Request $request, User $user): RedirectResponse|JsonResponse
+    public function update(Request $request, User $user, SystemSettings $systemSettings): RedirectResponse|JsonResponse
     {
         $currentRole = $user->assignedRole?->slug ?? match ($user->role) {
             'super_admin', 'admin' => 'admin',
@@ -259,7 +259,11 @@ class UserManagementController extends Controller
 
         abort_unless(in_array($role, ['admin', 'staff', 'department_user'], true), 403);
 
-        $validated = $this->validateUser($request, $role);
+        $validated = $this->validateUser($request, $role, false, $systemSettings);
+        if (in_array($role, ['staff', 'department_user'], true)) {
+            $validated['email'] = $user->email;
+        }
+
         $roleRecord = Role::where('slug', $role)->firstOrFail();
         $updates = [
             ...$validated,
@@ -462,7 +466,7 @@ class UserManagementController extends Controller
             });
     }
 
-    private function validateUser(Request $request, string $role, bool $creating = false): array
+    private function validateUser(Request $request, string $role, bool $creating, SystemSettings $systemSettings): array
     {
         if (filled($request->input('email'))) {
             $request->merge([
@@ -561,7 +565,7 @@ class UserManagementController extends Controller
             }
         }
         if ($creating) {
-            $rules['password'] = ['required', 'string', 'confirmed', Password::min(8)->mixedCase()->numbers()->symbols()];
+            $rules['password'] = ['required', 'string', 'confirmed', $systemSettings->passwordRule()];
         }
         if ($role === 'department_user') {
             if ($creating) {

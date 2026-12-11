@@ -11,8 +11,10 @@ use App\Models\User;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class AccountActivityReportingTest extends TestCase
@@ -198,6 +200,7 @@ class AccountActivityReportingTest extends TestCase
     public function test_account_login_logout_and_request_activity_include_user_context_and_ip_address(): void
     {
         $this->seed();
+        Storage::fake('local');
         $departmentUser = $this->makeUser('department_user', 'Jordan Dean', 'ICS');
 
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.17'])
@@ -236,18 +239,21 @@ class AccountActivityReportingTest extends TestCase
         $this->assertNotNull($loginFingerprint);
         $this->assertSame($loginFingerprint, $logoutFingerprint);
 
+        $eventDate = now()->addDays(3)->toDateString();
         $this->actingAs($departmentUser)
             ->withServerVariables(['REMOTE_ADDR' => '203.0.113.18'])
             ->post(route('event.request.store'), [
                 'title' => 'Department Activity Test',
                 'description' => 'A valid event request for activity tracking.',
                 'category' => 'Academic',
-                'department' => 'ICS',
                 'venue' => 'Lecture Hall',
-                'starts_at' => now()->addDays(3)->format('Y-m-d H:i:s'),
-                'ends_at' => now()->addDays(3)->addHour()->format('Y-m-d H:i:s'),
+                'event_date' => $eventDate,
+                'start_time' => '09:00',
+                'end_time' => '10:00',
+                'expected_participants' => 100,
+                'supporting_files' => [UploadedFile::fake()->create('supporting-letter.pdf', 100, 'application/pdf')],
             ])
-            ->assertRedirect(route('events.index'));
+            ->assertRedirect(route('department.approved-events', ['date' => $eventDate]));
 
         $this->assertDatabaseHas('activity_logs', [
             'user_id' => $departmentUser->id,

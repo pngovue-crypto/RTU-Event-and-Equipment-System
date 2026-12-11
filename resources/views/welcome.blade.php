@@ -143,7 +143,7 @@
                                         @else
                                             <div class="event-image-placeholder" aria-hidden="true"><span>{{ strtoupper(substr($event->title, 0, 1)) }}</span></div>
                                         @endif
-                                        <span class="event-label">MISO APPROVED</span>
+                                        <span class="event-label">{{ ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ONGOING NOW' : 'MISO APPROVED' }}</span>
                                         <span class="event-date-tile"><strong>{{ $event->starts_at->format('d') }}</strong><small>{{ $event->starts_at->format('M') }}</small></span>
                                     </div>
                                     <div class="event-card-content">

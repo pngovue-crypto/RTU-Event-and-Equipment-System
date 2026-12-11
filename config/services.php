@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'database_backup' => [
+        'mysqldump_binary' => env('DB_DUMP_BINARY', PHP_OS_FAMILY === 'Windows' ? base_path('..\\..\\mysql\\bin\\mysqldump.exe') : 'mysqldump'),
+        'mysql_binary' => env('DB_MYSQL_BINARY', PHP_OS_FAMILY === 'Windows' ? base_path('..\\..\\mysql\\bin\\mysql.exe') : 'mysql'),
+    ],
+
 ];

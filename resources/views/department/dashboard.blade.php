@@ -20,11 +20,20 @@
             <a class="button-primary" href="{{ route('department.approved-events') }}">Browse Approved Events</a>
         </div>
     </div>
+    @if ($personalPreferences['dashboard']['quick_access'] !== [])
+        <nav class="dashboard-quick-access" aria-label="Quick access">
+            @foreach ($personalPreferences['dashboard']['quick_access'] as $shortcut)
+                @if ($shortcut === 'events')<a href="{{ route('department.approved-events') }}">Approved events</a>@endif
+                @if ($shortcut === 'equipment')<a href="{{ route('department.equipment') }}">Equipment</a>@endif
+            @endforeach
+        </nav>
+    @endif
 
     @if (session('status'))
         <div class="alert-success" role="status">{{ session('status') }}</div>
     @endif
 
+    @if (in_array('stats', $personalPreferences['dashboard']['widgets'], true))
     <div class="stats-grid" id="request-stats">
         <article class="stat-card dashboard-stat-card stat-equipment">
             <span class="stat-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 0v10l9 4 9-4V7M12 11v10"/></svg></span>
@@ -43,11 +52,13 @@
             <span class="stat-card-copy"><small>Available Equipment</small><strong class="stat-value">{{ number_format($stats['available_equipment']) }}</strong><span>Units ready to request</span></span>
         </article>
     </div>
+    @endif
 
+    @if (in_array('equipment', $personalPreferences['dashboard']['widgets'], true))
     <section class="panel department-equipment-panel">
         <div class="panel-header dashboard-panel-heading">
             <div><h3>Available Equipment</h3><p>Items ready for department requests</p></div>
-            <a href="{{ route('equipment.index') }}">Browse all <span aria-hidden="true">↗</span></a>
+            <a href="{{ route('department.equipment') }}">Browse all <span aria-hidden="true">↗</span></a>
         </div>
         @if ($equipment->isNotEmpty())
             <div class="department-equipment-grid">
@@ -65,7 +76,7 @@
                             <h4>{{ $item->name }}</h4>
                             <p>{{ number_format($item->available_quantity) }} {{ $item->available_quantity === 1 ? 'unit' : 'units' }} available</p>
                         </div>
-                        <a class="button-primary department-equipment-action" href="{{ route('equipment.show', $item) }}">View Details</a>
+                        <a class="button-primary department-equipment-action" href="{{ route('department.equipment', ['search' => $item->name]) }}">View Details</a>
                     </article>
                 @endforeach
             </div>
@@ -77,6 +88,7 @@
             </div>
         @endif
     </section>
+    @endif
 
     <div class="event-workflow-modal department-history-modal" data-history-modal data-history-url="{{ route('department.activity-history') }}" hidden>
         <section class="event-workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="history-title">

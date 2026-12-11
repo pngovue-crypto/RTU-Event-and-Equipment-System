@@ -9,7 +9,9 @@ use App\Models\Event;
 use App\Models\EventRequest;
 use App\Support\EventRequestCategories;
 use App\Support\EventRequestVenues;
+use App\Support\UserPreferences;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -51,6 +53,22 @@ class DashboardController extends Controller
         $selectedDate = CarbonImmutable::parse($validated['date'] ?? today()->toDateString());
         $dayStartsAt = $selectedDate->startOfDay();
         $dayEndsAt = $dayStartsAt->addDay();
+        $calendarView = app(UserPreferences::class)->forUser($request->user())['display']['calendar_view'];
+        $calendarPeriodStart = match ($calendarView) {
+            'day' => $dayStartsAt,
+            'month' => $selectedDate->startOfMonth(),
+            default => $selectedDate->startOfWeek(),
+        };
+        $calendarPeriodEnd = match ($calendarView) {
+            'day' => $calendarPeriodStart->addDay(),
+            'month' => $calendarPeriodStart->addMonth(),
+            default => $calendarPeriodStart->addWeek(),
+        };
+        $calendarDayCount = match ($calendarView) {
+            'day' => 1,
+            'month' => $calendarPeriodStart->daysInMonth,
+            default => 7,
+        };
         $search = trim($validated['search'] ?? '');
         $eventIdSearch = str_starts_with(strtoupper($search), 'EVT-')
             ? substr($search, 4)
@@ -58,8 +76,8 @@ class DashboardController extends Controller
         $approvedEvents = Event::publicApproved()
             ->with('eventRequest:id,user_id')
             ->when($search === '', fn ($query) => $query
-                ->where('starts_at', '>=', $dayStartsAt)
-                ->where('starts_at', '<', $dayEndsAt))
+                ->where('starts_at', '<', $dayEndsAt)
+                ->where('ends_at', '>=', $dayStartsAt))
             ->when($search !== '', fn ($query) => $query
                 ->where(function ($query) use ($search, $eventIdSearch): void {
                     $query->where('title', 'like', '%'.$search.'%')
@@ -79,18 +97,22 @@ class DashboardController extends Controller
                 'category' => $event->category,
                 'department' => $event->organizing_department,
                 'venue' => $event->venue,
+                'event_request_id' => $event->event_request_id,
+                'dom_id' => $event->event_request_id
+                    ? 'event-request-'.$event->event_request_id
+                    : 'event-'.$event->id,
                 'starts_at' => $event->starts_at,
                 'ends_at' => $event->ends_at,
-                'status' => 'approved',
+                'status' => ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved',
                 'is_own_request' => $event->eventRequest !== null
                     && (int) $event->eventRequest->user_id === $request->user()->id,
                 'is_past' => $event->ends_at->lt(now()),
                 'art_variant' => abs(crc32((string) $event->id)) % 3,
                 'url' => route('events.show', $event),
             ]);
-        $pendingRequests = EventRequest::query()
+        $ownRequests = EventRequest::query()
             ->where('user_id', $request->user()->id)
-            ->where('status', 'pending')
+            ->whereIn('status', ['pending', 'rejected'])
             ->when($search === '', fn ($query) => $query
                 ->where('starts_at', '>=', $dayStartsAt)
                 ->where('starts_at', '<', $dayEndsAt))
@@ -120,8 +142,10 @@ class DashboardController extends Controller
                 'requester_remarks' => $eventRequest->requester_remarks,
                 'equipment_requirements' => $eventRequest->equipment_requirements ?? [],
                 'supporting_files' => $eventRequest->supporting_files ?? [],
-                'status' => 'pending',
+                'status' => $eventRequest->status,
+                'rejection_reason' => $eventRequest->remarks,
                 'is_own_request' => true,
+                'dom_id' => 'event-request-'.$eventRequest->id,
                 'reminder_count' => (int) data_get(Cache::get(
                     'event-request-reminder:'.$request->user()->id.':'.$eventRequest->id,
                     [],
@@ -131,46 +155,67 @@ class DashboardController extends Controller
                 'url' => null,
             ]);
         $calendarApprovedEvents = Event::publicApproved()
-            ->where('starts_at', '>=', $dayStartsAt)
-            ->where('starts_at', '<', $dayStartsAt->addDays(7))
-            ->get(['starts_at']);
+            ->where('ends_at', '>=', $calendarPeriodStart)
+            ->where('starts_at', '<', $calendarPeriodEnd)
+            ->get(['starts_at', 'ends_at']);
         $calendarPendingRequests = EventRequest::query()
             ->where('user_id', $request->user()->id)
-            ->where('status', 'pending')
-            ->where('starts_at', '>=', $dayStartsAt)
-            ->where('starts_at', '<', $dayStartsAt->addDays(7))
-            ->get(['starts_at']);
+            ->whereIn('status', ['pending', 'rejected'])
+            ->where('starts_at', '>=', $calendarPeriodStart)
+            ->where('starts_at', '<', $calendarPeriodEnd)
+            ->get(['starts_at', 'status']);
         $calendarStatusByDate = [];
 
         foreach ($calendarApprovedEvents as $event) {
-            $calendarStatusByDate[$event->starts_at->toDateString()] ??= 'approved';
+            $date = $event->starts_at->lessThan($dayStartsAt)
+                ? $dayStartsAt->toDateString()
+                : $event->starts_at->toDateString();
+            $status = ! $event->starts_at->isFuture() && ! $event->ends_at->isPast() ? 'ongoing' : 'approved';
+            $calendarStatusByDate[$date] = $status === 'ongoing'
+                ? $status
+                : ($calendarStatusByDate[$date] ?? $status);
         }
 
         foreach ($calendarPendingRequests as $eventRequest) {
-            $calendarStatusByDate[$eventRequest->starts_at->toDateString()] = 'pending';
+            $date = $eventRequest->starts_at->toDateString();
+            if ($eventRequest->status === 'rejected'
+                || ! in_array($calendarStatusByDate[$date] ?? null, ['rejected', 'ongoing'], true)) {
+                $calendarStatusByDate[$date] = $eventRequest->status;
+            }
         }
-        $nextOwnRequestStart = EventRequest::query()
+        $ownEventRequests = EventRequest::query()
             ->where('user_id', $request->user()->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->where('starts_at', '>=', now())
+            ->where(function (Builder $query): void {
+                $query->where(function (Builder $upcomingRequests): void {
+                    $upcomingRequests->whereIn('status', ['pending', 'approved'])
+                        ->where('starts_at', '>=', now());
+                })->orWhere('status', 'rejected');
+            })
             ->orderBy('starts_at')
-            ->value('starts_at');
+            ->get(['id', 'title', 'venue', 'starts_at', 'status']);
         $scheduleEvents = $approvedEvents
-            ->concat($pendingRequests)
+            ->concat($ownRequests)
             ->sortBy(fn (array $event): string => $event['starts_at']->toIso8601String())
             ->values();
 
         return view('department.approved-events', [
             'scheduleEvents' => $scheduleEvents,
             'selectedDate' => $selectedDate,
+            'calendarView' => $calendarView,
             'calendarStatusByDate' => $calendarStatusByDate,
-            'nextOwnRequestDate' => $nextOwnRequestStart === null
-                ? null
-                : CarbonImmutable::parse($nextOwnRequestStart)->toDateString(),
-            'calendarDates' => collect(range(0, 6))
-                ->map(fn (int $offset): CarbonImmutable => $selectedDate->addDays($offset)),
-            'previousWeekDate' => $selectedDate->subDays(7)->toDateString(),
-            'nextWeekDate' => $selectedDate->addDays(7)->toDateString(),
+            'ownEventRequests' => $ownEventRequests,
+            'calendarDates' => collect(range(0, $calendarDayCount - 1))
+                ->map(fn (int $offset): CarbonImmutable => $calendarPeriodStart->addDays($offset)),
+            'previousWeekDate' => match ($calendarView) {
+                'day' => $selectedDate->subDay()->toDateString(),
+                'month' => $selectedDate->startOfMonth()->subMonth()->toDateString(),
+                default => $selectedDate->subWeek()->toDateString(),
+            },
+            'nextWeekDate' => match ($calendarView) {
+                'day' => $selectedDate->addDay()->toDateString(),
+                'month' => $selectedDate->startOfMonth()->addMonth()->toDateString(),
+                default => $selectedDate->addWeek()->toDateString(),
+            },
             'search' => $search,
             'venueSuggestions' => EventRequestVenues::ALL,
             'equipmentOptions' => Equipment::publicAvailable()
@@ -178,7 +223,7 @@ class DashboardController extends Controller
                 ->where('available_quantity', '>', 0)
                 ->orderBy('name')
                 ->get(),
-            'eventCategories' => EventRequestCategories::ALL,
+            'eventCategories' => EventRequestCategories::options(),
             'pendingRequestCount' => request()->user()->eventRequests()->where('status', 'pending')->count(),
         ]);
     }
